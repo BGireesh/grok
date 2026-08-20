@@ -7,11 +7,23 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1E465C72208FA7DBD359FD1B /* AuthKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = B870F09F85FDC008E179D214 /* AuthKind.swift */; };
 		1F38E2AFC4DE0EC457057556 /* CallbackParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA83CCA6466DD4C94583C5F /* CallbackParserTests.swift */; };
+		22B60970A7E90C89B23A4B09 /* TokenSet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58645EAB19EFD0F6A88184DA /* TokenSet.swift */; };
+		2F8FE711DD5892B68A80B0E9 /* LoopbackServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631F70D38B07D00AB39AE490 /* LoopbackServerTests.swift */; };
 		447926D1D00568EE19D8E7EF /* GrokApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C188A4C669E630537A7B3A3 /* GrokApp.swift */; };
+		44FBBC72199D85EA6271EBC6 /* OAuthClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81BEB59DE545255BDBEC6E8 /* OAuthClient.swift */; };
+		554AAE145FD170DC1FBB7E78 /* SecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B66DA2D4281368CA080FE57C /* SecretStore.swift */; };
+		5A006AB28132497BCF061290 /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A1F5363A621C21070DCDEF /* AuthService.swift */; };
+		8B1355D27D21AC76311CD579 /* KeychainSecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3723EA548B5FDB8EC19C9E /* KeychainSecretStore.swift */; };
+		8BD88C8621DF2ABD574D1CA1 /* AuthServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F025C7A1E48F2E8B0BAA0326 /* AuthServiceTests.swift */; };
+		8DA7A27CF4AFA317218B9375 /* URLSessionHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3233312B00DD9A506633A18E /* URLSessionHTTP.swift */; };
 		905E3DC2722BF514AF61CAE6 /* CallbackParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393E501B52A48C2E69314618 /* CallbackParser.swift */; };
+		9A4957436F1A996AEB6AC1D5 /* LoopbackServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB9A48B11B04E355AE9F464 /* LoopbackServer.swift */; };
+		9CDF360BA51FED34A1F3A21D /* OAuthClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D452E978BCA49B863BEE64 /* OAuthClientTests.swift */; };
 		A875FF73844A794868DAD5BA /* AppIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D43BB8A23273FF522AD2B0 /* AppIdentityTests.swift */; };
 		AE34201892ADBD0AF2C664B4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8AA821890DB5A018DA4B9B05 /* Assets.xcassets */; };
+		B4E248191DB014AE11767733 /* HTTPPerforming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCE1A62620E6B3B3364D762 /* HTTPPerforming.swift */; };
 		C447A4CFB449FED650A92EB6 /* PKCE.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556514AE98DE159274247390 /* PKCE.swift */; };
 		CCA81436A2DD935B001A755B /* OAuthConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30499A7B29B219685C10905B /* OAuthConfig.swift */; };
 		E03D77E2E55674B78C2B3A8B /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4C7580AD007F29F8AE684F8 /* AppIdentity.swift */; };
@@ -32,17 +44,29 @@
 /* Begin PBXFileReference section */
 		17B5A719A66C70517FF67D80 /* AuthError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthError.swift; sourceTree = "<group>"; };
 		30499A7B29B219685C10905B /* OAuthConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthConfig.swift; sourceTree = "<group>"; };
+		3233312B00DD9A506633A18E /* URLSessionHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLSessionHTTP.swift; sourceTree = "<group>"; };
 		393E501B52A48C2E69314618 /* CallbackParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallbackParser.swift; sourceTree = "<group>"; };
 		41461689ADFC684B67533D22 /* PKCETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCETests.swift; sourceTree = "<group>"; };
+		43D452E978BCA49B863BEE64 /* OAuthClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthClientTests.swift; sourceTree = "<group>"; };
+		4CCE1A62620E6B3B3364D762 /* HTTPPerforming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPPerforming.swift; sourceTree = "<group>"; };
+		50A1F5363A621C21070DCDEF /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
 		556514AE98DE159274247390 /* PKCE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCE.swift; sourceTree = "<group>"; };
+		58645EAB19EFD0F6A88184DA /* TokenSet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenSet.swift; sourceTree = "<group>"; };
 		5E9FB47514955FD883764BAF /* GrokTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GrokTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5EA83CCA6466DD4C94583C5F /* CallbackParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallbackParserTests.swift; sourceTree = "<group>"; };
+		631F70D38B07D00AB39AE490 /* LoopbackServerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackServerTests.swift; sourceTree = "<group>"; };
+		6BB9A48B11B04E355AE9F464 /* LoopbackServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackServer.swift; sourceTree = "<group>"; };
 		6C188A4C669E630537A7B3A3 /* GrokApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokApp.swift; sourceTree = "<group>"; };
 		8AA821890DB5A018DA4B9B05 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A4C7580AD007F29F8AE684F8 /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
 		A8E432B38B5CB50D1E879F69 /* Grok.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Grok.entitlements; sourceTree = "<group>"; };
+		B66DA2D4281368CA080FE57C /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretStore.swift; sourceTree = "<group>"; };
+		B870F09F85FDC008E179D214 /* AuthKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthKind.swift; sourceTree = "<group>"; };
+		BA3723EA548B5FDB8EC19C9E /* KeychainSecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSecretStore.swift; sourceTree = "<group>"; };
 		D3D43BB8A23273FF522AD2B0 /* AppIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentityTests.swift; sourceTree = "<group>"; };
+		E81BEB59DE545255BDBEC6E8 /* OAuthClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthClient.swift; sourceTree = "<group>"; };
 		EE568A1E8EF4C13364B0F984 /* Grok.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Grok.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F025C7A1E48F2E8B0BAA0326 /* AuthServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthServiceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -62,9 +86,18 @@
 			isa = PBXGroup;
 			children = (
 				17B5A719A66C70517FF67D80 /* AuthError.swift */,
+				B870F09F85FDC008E179D214 /* AuthKind.swift */,
+				50A1F5363A621C21070DCDEF /* AuthService.swift */,
 				393E501B52A48C2E69314618 /* CallbackParser.swift */,
+				4CCE1A62620E6B3B3364D762 /* HTTPPerforming.swift */,
+				BA3723EA548B5FDB8EC19C9E /* KeychainSecretStore.swift */,
+				6BB9A48B11B04E355AE9F464 /* LoopbackServer.swift */,
+				E81BEB59DE545255BDBEC6E8 /* OAuthClient.swift */,
 				30499A7B29B219685C10905B /* OAuthConfig.swift */,
 				556514AE98DE159274247390 /* PKCE.swift */,
+				B66DA2D4281368CA080FE57C /* SecretStore.swift */,
+				58645EAB19EFD0F6A88184DA /* TokenSet.swift */,
+				3233312B00DD9A506633A18E /* URLSessionHTTP.swift */,
 			);
 			path = Auth;
 			sourceTree = "<group>";
@@ -73,7 +106,10 @@
 			isa = PBXGroup;
 			children = (
 				D3D43BB8A23273FF522AD2B0 /* AppIdentityTests.swift */,
+				F025C7A1E48F2E8B0BAA0326 /* AuthServiceTests.swift */,
 				5EA83CCA6466DD4C94583C5F /* CallbackParserTests.swift */,
+				631F70D38B07D00AB39AE490 /* LoopbackServerTests.swift */,
+				43D452E978BCA49B863BEE64 /* OAuthClientTests.swift */,
 				41461689ADFC684B67533D22 /* PKCETests.swift */,
 			);
 			path = GrokTests;
@@ -193,10 +229,19 @@
 			files = (
 				E03D77E2E55674B78C2B3A8B /* AppIdentity.swift in Sources */,
 				FDB60E553F574246361B51C3 /* AuthError.swift in Sources */,
+				1E465C72208FA7DBD359FD1B /* AuthKind.swift in Sources */,
+				5A006AB28132497BCF061290 /* AuthService.swift in Sources */,
 				905E3DC2722BF514AF61CAE6 /* CallbackParser.swift in Sources */,
 				447926D1D00568EE19D8E7EF /* GrokApp.swift in Sources */,
+				B4E248191DB014AE11767733 /* HTTPPerforming.swift in Sources */,
+				8B1355D27D21AC76311CD579 /* KeychainSecretStore.swift in Sources */,
+				9A4957436F1A996AEB6AC1D5 /* LoopbackServer.swift in Sources */,
+				44FBBC72199D85EA6271EBC6 /* OAuthClient.swift in Sources */,
 				CCA81436A2DD935B001A755B /* OAuthConfig.swift in Sources */,
 				C447A4CFB449FED650A92EB6 /* PKCE.swift in Sources */,
+				554AAE145FD170DC1FBB7E78 /* SecretStore.swift in Sources */,
+				22B60970A7E90C89B23A4B09 /* TokenSet.swift in Sources */,
+				8DA7A27CF4AFA317218B9375 /* URLSessionHTTP.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -205,7 +250,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				A875FF73844A794868DAD5BA /* AppIdentityTests.swift in Sources */,
+				8BD88C8621DF2ABD574D1CA1 /* AuthServiceTests.swift in Sources */,
 				1F38E2AFC4DE0EC457057556 /* CallbackParserTests.swift in Sources */,
+				2F8FE711DD5892B68A80B0E9 /* LoopbackServerTests.swift in Sources */,
+				9CDF360BA51FED34A1F3A21D /* OAuthClientTests.swift in Sources */,
 				E1259D0C23C6E3BD7E4250AE /* PKCETests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

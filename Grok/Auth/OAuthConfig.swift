@@ -8,7 +8,13 @@ enum OAuthConfig {
     static let revokeEndpoint = URL(string: "https://auth.x.ai/oauth2/revoke")!
     static let userInfoEndpoint = URL(string: "https://auth.x.ai/oauth2/userinfo")!
     static let scopes = "openid offline_access api:access grok-cli:access"
+    /// Fallback when the token endpoint rejects `api:access`. Task 4 retries authorize with this set.
     static let scopesWithoutAPIAccess = "openid offline_access grok-cli:access"
+
+    /// Scopes for the next authorize/token request. Task 4 drops `api:access` after a 400 from the token endpoint.
+    static func tokenRequestScopes(includeAPIAccess: Bool) -> String {
+        includeAPIAccess ? scopes : scopesWithoutAPIAccess
+    }
 
     static func authorizeURL(
         redirectURI: URL,
