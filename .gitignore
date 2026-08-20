@@ -1,0 +1,8 @@
+.DS_Store
+.worktrees/
+worktrees/
+.superpowers/
+DerivedData/
+.build/
+xcuserdata/
+*.xcuserstate
