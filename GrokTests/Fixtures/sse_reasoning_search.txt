@@ -1,0 +1,20 @@
+event: response.reasoning_text.delta
+data: {"type":"response.reasoning_text.delta","delta":"thinking"}
+
+event: response.web_search_call.in_progress
+data: {"type":"response.web_search_call.in_progress"}
+
+event: response.x_search_call.added
+data: {"type":"response.x_search_call.added"}
+
+event: response.output_text.annotation.added
+data: {"type":"response.output_text.annotation.added","annotation":{"url":"https://example.com/doc"}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"enc-blob"}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"answer"}
+
+event: response.completed
+data: {"type":"response.completed"}

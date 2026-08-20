@@ -25,7 +25,21 @@ struct URLSessionHTTP: HTTPPerforming, @unchecked Sendable {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let (bytes, _) = try await session.bytes(for: urlRequest(from: request))
+                    let (bytes, response) = try await session.bytes(for: urlRequest(from: request))
+                    guard let http = response as? HTTPURLResponse else {
+                        throw AuthError.transport("invalid response")
+                    }
+                    if !(200..<300).contains(http.statusCode) {
+                        var body = Data()
+                        for try await byte in bytes {
+                            body.append(byte)
+                        }
+                        throw HTTPStatusError(
+                            status: http.statusCode,
+                            headers: stringHeaders(http),
+                            body: body
+                        )
+                    }
                     var buffer = Data()
                     buffer.reserveCapacity(4096)
                     for try await byte in bytes {
@@ -42,6 +56,10 @@ struct URLSessionHTTP: HTTPPerforming, @unchecked Sendable {
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()
+                } catch let error as HTTPStatusError {
+                    continuation.finish(throwing: error)
+                } catch let error as AuthError {
+                    continuation.finish(throwing: error)
                 } catch {
                     continuation.finish(throwing: AuthError.transport(error.localizedDescription))
                 }

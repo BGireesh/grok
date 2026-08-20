@@ -1,0 +1,7 @@
+event: response.foo.bar
+data: {"type":"response.foo.bar","delta":"ignore-me"}
+
+data: {"type":"response.output_text.delta","delta":"ok"}
+
+event: response.completed
+data: {"type":"response.completed"}

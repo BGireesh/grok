@@ -13,6 +13,12 @@ struct HTTPResponse: Sendable {
     var body: Data
 }
 
+struct HTTPStatusError: Error, Equatable, Sendable {
+    var status: Int
+    var headers: [String: String]
+    var body: Data
+}
+
 protocol HTTPPerforming: Sendable {
     func perform(_ request: HTTPRequest) async throws -> HTTPResponse
     func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error>
