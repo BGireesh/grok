@@ -1,0 +1,287 @@
+import AppKit
+import Combine
+import Foundation
+import Security
+
+@MainActor
+final class AppModel: ObservableObject {
+    let auth: AuthService
+
+    @Published var isWaitingForSignIn = false
+    @Published var showingDeviceCodeSheet = false
+    @Published var deviceUserCode: String?
+    @Published var deviceVerificationURL: URL?
+    @Published var errorMessage: String?
+
+    private let oauth: OAuthClient
+    private let openURL: @Sendable (URL) -> Void
+    private var authCancellable: AnyCancellable?
+    private var loginTask: Task<Void, Never>?
+    private var loopbackServer: LoopbackServer?
+
+    init(
+        auth: AuthService,
+        oauth: OAuthClient,
+        openURL: @escaping @Sendable (URL) -> Void
+    ) {
+        self.auth = auth
+        self.oauth = oauth
+        self.openURL = openURL
+        authCancellable = auth.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    static func live() -> AppModel {
+        let http = URLSessionHTTP()
+        let clock = SystemClock()
+        let oauth = OAuthClient(http: http, clock: clock)
+        let auth = AuthService(
+            store: KeychainSecretStore(),
+            oauth: oauth,
+            clock: clock,
+            modelsValidator: { key in
+                try await validateAPIKey(key, http: http)
+            }
+        )
+        return AppModel(
+            auth: auth,
+            oauth: oauth,
+            openURL: { url in
+                Task { @MainActor in
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        )
+    }
+
+    func authenticateTapped() {
+        guard !isWaitingForSignIn else { return }
+        errorMessage = nil
+        isWaitingForSignIn = true
+        loginTask = Task { await performAuthentication() }
+    }
+
+    func cancelAuthenticate() {
+        loginTask?.cancel()
+        loginTask = nil
+        loopbackServer?.cancel()
+        loopbackServer = nil
+        isWaitingForSignIn = false
+        showingDeviceCodeSheet = false
+        deviceUserCode = nil
+        deviceVerificationURL = nil
+        errorMessage = nil
+    }
+
+    func submitAPIKey(_ key: String) async throws {
+        errorMessage = nil
+        try await auth.signInWithAPIKey(key)
+    }
+
+    func signOut() async {
+        await auth.signOut()
+    }
+
+    func openDeviceVerificationURL() {
+        guard let deviceVerificationURL else { return }
+        openURL(deviceVerificationURL)
+    }
+
+    private func performAuthentication() async {
+        defer {
+            isWaitingForSignIn = false
+            loopbackServer = nil
+        }
+        do {
+            let tokens = try await tokensFromOAuth(includeAPIAccess: true)
+            try Task.checkCancellation()
+            try await auth.completeOAuth(tokens: tokens)
+            showingDeviceCodeSheet = false
+            deviceUserCode = nil
+            deviceVerificationURL = nil
+            errorMessage = nil
+        } catch is CancellationError {
+            errorMessage = nil
+        } catch AuthError.cancelled {
+            errorMessage = nil
+        } catch {
+            present(error)
+        }
+    }
+
+    private func tokensFromOAuth(includeAPIAccess: Bool) async throws -> TokenSet {
+        let scopes = OAuthConfig.tokenRequestScopes(includeAPIAccess: includeAPIAccess)
+        loopbackServer?.cancel()
+        let server = LoopbackServer()
+        loopbackServer = server
+        let login = makeBrowserLogin(server: server, scopes: scopes)
+        do {
+            return try await login.run()
+        } catch {
+            try Task.checkCancellation()
+            if isLoopbackBindFailure(error) {
+                return try await tokensFromDeviceCode(scopes: scopes, allowScopeRetry: includeAPIAccess)
+            }
+            if includeAPIAccess, isScopeFailure(error) {
+                return try await tokensFromOAuth(includeAPIAccess: false)
+            }
+            throw error
+        }
+    }
+
+    private func tokensFromDeviceCode(scopes: String, allowScopeRetry: Bool) async throws -> TokenSet {
+        let device: DeviceCode
+        do {
+            device = try await oauth.requestDeviceCode(scopes: scopes)
+        } catch {
+            try Task.checkCancellation()
+            if allowScopeRetry, isScopeFailure(error) {
+                return try await tokensFromDeviceCode(
+                    scopes: OAuthConfig.tokenRequestScopes(includeAPIAccess: false),
+                    allowScopeRetry: false
+                )
+            }
+            throw error
+        }
+
+        deviceUserCode = device.userCode
+        deviceVerificationURL = device.verificationURL
+        showingDeviceCodeSheet = true
+        openURL(device.verificationURL)
+
+        let deadline = Date().addingTimeInterval(max(device.expiresIn, 1))
+        let interval = max(device.interval, 1)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            if let tokens = try await oauth.pollDevice(deviceCode: device.deviceCode) {
+                return tokens
+            }
+            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        }
+        throw AuthError.timedOut
+    }
+
+    private func makeBrowserLogin(server: LoopbackServer, scopes: String) -> BrowserOAuthLogin {
+        let stateBox = StringBox()
+        return BrowserOAuthLogin(
+            makePKCE: {
+                PKCE.generate(entropy: randomBytes(48))
+            },
+            makeState: {
+                let value = randomToken()
+                stateBox.value = value
+                return value
+            },
+            makeNonce: { randomToken() },
+            startLoopback: {
+                let uri = try server.start()
+                return (uri, {
+                    try await server.waitForCode(expectedState: stateBox.value)
+                })
+            },
+            openURL: openURL,
+            oauth: oauth,
+            scopes: scopes
+        )
+    }
+
+    private func present(_ error: Error) {
+        if let authError = error as? AuthError {
+            switch authError {
+            case .cancelled:
+                errorMessage = nil
+            case .timedOut:
+                errorMessage = "Sign-in timed out."
+            case .invalidAPIKey:
+                errorMessage = "That API key was rejected."
+            case .stateMismatch, .missingCode:
+                errorMessage = "Sign-in could not be verified. Try again."
+            case .tokenExchange:
+                errorMessage = "Could not complete sign-in."
+            case .transport:
+                errorMessage = "Network error during sign-in."
+            case .signedOut:
+                errorMessage = "Signed out."
+            case .notEntitled:
+                errorMessage = "Sign-in worked, but this account cannot use the API this way. Use an API key from console.x.ai."
+            }
+        } else {
+            errorMessage = "Sign-in failed."
+        }
+    }
+}
+
+private func validateAPIKey(_ key: String, http: any HTTPPerforming) async throws {
+    let response: HTTPResponse
+    do {
+        response = try await http.perform(
+            HTTPRequest(
+                method: "GET",
+                url: URL(string: "https://api.x.ai/v1/models")!,
+                headers: [
+                    "Authorization": "Bearer \(key)",
+                    "Accept": "application/json",
+                ],
+                body: nil
+            )
+        )
+    } catch let error as AuthError {
+        throw error
+    } catch {
+        throw AuthError.transport(error.localizedDescription)
+    }
+    if response.status == 401 {
+        throw AuthError.invalidAPIKey
+    }
+    guard (200..<300).contains(response.status) else {
+        throw AuthError.transport("models http \(response.status)")
+    }
+}
+
+private func isLoopbackBindFailure(_ error: Error) -> Bool {
+    guard case AuthError.transport(let message) = error else { return false }
+    return message.localizedCaseInsensitiveContains("loopback")
+}
+
+private func isScopeFailure(_ error: Error) -> Bool {
+    guard case AuthError.tokenExchange(let message) = error else { return false }
+    return message.localizedCaseInsensitiveContains("invalid_scope")
+}
+
+private final class StringBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = ""
+
+    var value: String {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            storage = newValue
+        }
+    }
+}
+
+private func randomBytes(_ count: Int) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: count)
+    let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+    if status != errSecSuccess {
+        for index in bytes.indices {
+            bytes[index] = UInt8.random(in: 0...255)
+        }
+    }
+    return bytes
+}
+
+private func randomToken() -> String {
+    Data(randomBytes(32))
+        .base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+}

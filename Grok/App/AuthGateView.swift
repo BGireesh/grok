@@ -1,0 +1,133 @@
+import SwiftUI
+
+struct AuthGateView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showingAPIKeySheet = false
+    @State private var apiKey = ""
+    @State private var apiKeyError: String?
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Text(AppIdentity.displayName)
+                .font(.system(size: 36, weight: .semibold))
+
+            if model.isWaitingForSignIn {
+                ProgressView("Waiting for sign-in…")
+                Button("Cancel") {
+                    model.cancelAuthenticate()
+                }
+                .keyboardShortcut(.cancelAction)
+            } else {
+                Button("Authenticate") {
+                    model.authenticateTapped()
+                }
+                .keyboardShortcut(.defaultAction)
+                Button("Use API key") {
+                    apiKey = ""
+                    apiKeyError = nil
+                    showingAPIKeySheet = true
+                }
+            }
+
+            if let message = model.errorMessage {
+                Text(message)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+
+            Spacer()
+            VStack(spacing: 4) {
+                Text(AppIdentity.unaffiliatedDisclaimer)
+                Text("The browser may say Grok Build.")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 24)
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .padding()
+        .sheet(isPresented: $showingAPIKeySheet) {
+            apiKeySheet
+        }
+        .sheet(isPresented: $model.showingDeviceCodeSheet, onDismiss: {
+            if model.isWaitingForSignIn && !model.auth.isAuthenticated {
+                model.cancelAuthenticate()
+            }
+        }) {
+            deviceCodeSheet
+        }
+    }
+
+    private var apiKeySheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Use API key")
+                .font(.headline)
+            SecureField("xai-…", text: $apiKey)
+            if let apiKeyError {
+                Text(apiKeyError)
+                    .foregroundStyle(.red)
+                    .font(.caption)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    showingAPIKeySheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    Task { await saveAPIKey() }
+                }
+                .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private var deviceCodeSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Finish signing in")
+                .font(.headline)
+            Text("Enter this code in the browser:")
+            Text(model.deviceUserCode ?? "")
+                .font(.title2.monospaced())
+                .textSelection(.enabled)
+            if let url = model.deviceVerificationURL {
+                Text(url.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Button("Open in Browser") {
+                    model.openDeviceVerificationURL()
+                }
+                Spacer()
+                Button("Cancel") {
+                    model.cancelAuthenticate()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    private func saveAPIKey() async {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await model.submitAPIKey(key)
+            apiKey = ""
+            apiKeyError = nil
+            showingAPIKeySheet = false
+        } catch AuthError.invalidAPIKey {
+            apiKeyError = "That API key was rejected."
+        } catch {
+            apiKeyError = "Could not verify that API key."
+        }
+    }
+}
