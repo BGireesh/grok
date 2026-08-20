@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     private let openURL: @Sendable (URL) -> Void
     private var authCancellable: AnyCancellable?
     private var loginTask: Task<Void, Never>?
+    private var loginGeneration = 0
     private var loopbackServer: LoopbackServer?
 
     init(
@@ -59,19 +60,20 @@ final class AppModel: ObservableObject {
         guard !isWaitingForSignIn else { return }
         errorMessage = nil
         isWaitingForSignIn = true
-        loginTask = Task { await performAuthentication() }
+        loginGeneration += 1
+        let generation = loginGeneration
+        loginTask = Task { await performAuthentication(generation: generation) }
     }
 
     func cancelAuthenticate() {
         loginTask?.cancel()
-        loginTask = nil
         loopbackServer?.cancel()
-        loopbackServer = nil
-        isWaitingForSignIn = false
         showingDeviceCodeSheet = false
         deviceUserCode = nil
         deviceVerificationURL = nil
         errorMessage = nil
+        // Keep `loginTask` and `isWaitingForSignIn` until this generation's
+        // `performAuthentication` finishes so a retry cannot overlap it.
     }
 
     func submitAPIKey(_ key: String) async throws {
@@ -88,29 +90,53 @@ final class AppModel: ObservableObject {
         openURL(deviceVerificationURL)
     }
 
-    private func performAuthentication() async {
-        defer {
-            isWaitingForSignIn = false
-            loopbackServer = nil
-        }
+    private func performAuthentication(generation: Int) async {
+        defer { finishLogin(generation) }
         do {
-            let tokens = try await tokensFromOAuth(includeAPIAccess: true)
             try Task.checkCancellation()
+            guard isCurrentLogin(generation) else { return }
+            let tokens = try await tokensFromOAuth(generation: generation, includeAPIAccess: true)
+            try Task.checkCancellation()
+            guard isCurrentLogin(generation) else { return }
             try await auth.completeOAuth(tokens: tokens)
+            guard isCurrentLogin(generation) else { return }
             showingDeviceCodeSheet = false
             deviceUserCode = nil
             deviceVerificationURL = nil
             errorMessage = nil
         } catch is CancellationError {
-            errorMessage = nil
+            if isCurrentLogin(generation) {
+                errorMessage = nil
+            }
         } catch AuthError.cancelled {
-            errorMessage = nil
+            if isCurrentLogin(generation) {
+                errorMessage = nil
+            }
         } catch {
-            present(error)
+            if isCurrentLogin(generation) {
+                present(error)
+            }
         }
     }
 
-    private func tokensFromOAuth(includeAPIAccess: Bool) async throws -> TokenSet {
+    private func finishLogin(_ generation: Int) {
+        guard isCurrentLogin(generation) else { return }
+        loginTask = nil
+        loopbackServer?.cancel()
+        loopbackServer = nil
+        isWaitingForSignIn = false
+        showingDeviceCodeSheet = false
+        deviceUserCode = nil
+        deviceVerificationURL = nil
+    }
+
+    private func isCurrentLogin(_ generation: Int) -> Bool {
+        loginGeneration == generation
+    }
+
+    private func tokensFromOAuth(generation: Int, includeAPIAccess: Bool) async throws -> TokenSet {
+        try Task.checkCancellation()
+        guard isCurrentLogin(generation) else { throw CancellationError() }
         let scopes = OAuthConfig.tokenRequestScopes(includeAPIAccess: includeAPIAccess)
         loopbackServer?.cancel()
         let server = LoopbackServer()
@@ -120,17 +146,28 @@ final class AppModel: ObservableObject {
             return try await login.run()
         } catch {
             try Task.checkCancellation()
+            guard isCurrentLogin(generation) else { throw CancellationError() }
             if isLoopbackBindFailure(error) {
-                return try await tokensFromDeviceCode(scopes: scopes, allowScopeRetry: includeAPIAccess)
+                return try await tokensFromDeviceCode(
+                    generation: generation,
+                    scopes: scopes,
+                    allowScopeRetry: includeAPIAccess
+                )
             }
             if includeAPIAccess, isScopeFailure(error) {
-                return try await tokensFromOAuth(includeAPIAccess: false)
+                return try await tokensFromOAuth(generation: generation, includeAPIAccess: false)
             }
             throw error
         }
     }
 
-    private func tokensFromDeviceCode(scopes: String, allowScopeRetry: Bool) async throws -> TokenSet {
+    private func tokensFromDeviceCode(
+        generation: Int,
+        scopes: String,
+        allowScopeRetry: Bool
+    ) async throws -> TokenSet {
+        try Task.checkCancellation()
+        guard isCurrentLogin(generation) else { throw CancellationError() }
         let device: DeviceCode
         do {
             device = try await oauth.requestDeviceCode(scopes: scopes)
@@ -138,6 +175,7 @@ final class AppModel: ObservableObject {
             try Task.checkCancellation()
             if allowScopeRetry, isScopeFailure(error) {
                 return try await tokensFromDeviceCode(
+                    generation: generation,
                     scopes: OAuthConfig.tokenRequestScopes(includeAPIAccess: false),
                     allowScopeRetry: false
                 )
@@ -145,6 +183,7 @@ final class AppModel: ObservableObject {
             throw error
         }
 
+        guard isCurrentLogin(generation) else { throw CancellationError() }
         deviceUserCode = device.userCode
         deviceVerificationURL = device.verificationURL
         showingDeviceCodeSheet = true

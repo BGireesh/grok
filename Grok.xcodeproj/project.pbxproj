@@ -21,6 +21,7 @@
 		8BD88C8621DF2ABD574D1CA1 /* AuthServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F025C7A1E48F2E8B0BAA0326 /* AuthServiceTests.swift */; };
 		8DA7A27CF4AFA317218B9375 /* URLSessionHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3233312B00DD9A506633A18E /* URLSessionHTTP.swift */; };
 		905E3DC2722BF514AF61CAE6 /* CallbackParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393E501B52A48C2E69314618 /* CallbackParser.swift */; };
+		93F0A4FFD9FADF288DFCCF79 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0111405A0478BAE8076977C6 /* AppModelTests.swift */; };
 		9A4957436F1A996AEB6AC1D5 /* LoopbackServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB9A48B11B04E355AE9F464 /* LoopbackServer.swift */; };
 		9CDF360BA51FED34A1F3A21D /* OAuthClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D452E978BCA49B863BEE64 /* OAuthClientTests.swift */; };
 		A875FF73844A794868DAD5BA /* AppIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3D43BB8A23273FF522AD2B0 /* AppIdentityTests.swift */; };
@@ -47,6 +48,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0111405A0478BAE8076977C6 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		0B9CE9C4536BB9EA9ED33261 /* BrowserOAuthLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserOAuthLogin.swift; sourceTree = "<group>"; };
 		17B5A719A66C70517FF67D80 /* AuthError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthError.swift; sourceTree = "<group>"; };
 		30499A7B29B219685C10905B /* OAuthConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OAuthConfig.swift; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				D3D43BB8A23273FF522AD2B0 /* AppIdentityTests.swift */,
+				0111405A0478BAE8076977C6 /* AppModelTests.swift */,
 				F025C7A1E48F2E8B0BAA0326 /* AuthServiceTests.swift */,
 				695625C5A558DF2B4AF23B18 /* BrowserOAuthLoginTests.swift */,
 				5EA83CCA6466DD4C94583C5F /* CallbackParserTests.swift */,
@@ -277,6 +280,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A875FF73844A794868DAD5BA /* AppIdentityTests.swift in Sources */,
+				93F0A4FFD9FADF288DFCCF79 /* AppModelTests.swift in Sources */,
 				8BD88C8621DF2ABD574D1CA1 /* AuthServiceTests.swift in Sources */,
 				EE96DA413729DE7FB13AD52F /* BrowserOAuthLoginTests.swift in Sources */,
 				1F38E2AFC4DE0EC457057556 /* CallbackParserTests.swift in Sources */,
