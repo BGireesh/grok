@@ -5,9 +5,24 @@ enum ContextTrim {
         guard !turns.isEmpty else { return turns }
         var result = turns
         while result.count > 1, characterCount(of: result) > maxChars {
-            result.removeFirst()
+            if hasDroppableCompletedPairPrefix(result) {
+                result.removeFirst(2)
+            } else {
+                result.removeFirst()
+            }
         }
         return result
+    }
+
+    /// Oldest completed user+assistant pair, only when dropping it still leaves the last turn.
+    private static func hasDroppableCompletedPairPrefix(_ turns: [ChatTurnInput]) -> Bool {
+        guard turns.count >= 3 else { return false }
+        let first = turns[0]
+        let second = turns[1]
+        return first.role == .user
+            && first.status == .complete
+            && second.role == .assistant
+            && second.status == .complete
     }
 
     private static func characterCount(of turns: [ChatTurnInput]) -> Int {
