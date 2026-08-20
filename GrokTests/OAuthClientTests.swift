@@ -2,18 +2,73 @@ import Testing
 import Foundation
 @testable import Grok
 
+enum MockStreamBehavior: Sendable {
+    case chunks([Data])
+    case statusError(HTTPStatusError)
+    case hang([Data])
+}
+
 final class MockHTTP: HTTPPerforming, @unchecked Sendable {
     var onRequest: (HTTPRequest) -> HTTPResponse = { _ in
         HTTPResponse(status: 500, headers: [:], body: Data())
     }
+    var streamChunks: [Data] = []
+    var streamError: HTTPStatusError?
+    var hangStream = false
+    var streamCalls: [HTTPRequest] = []
+    var onStream: ((HTTPRequest) -> Void)?
+    var streamBehaviors: [MockStreamBehavior] = []
 
     func perform(_ request: HTTPRequest) async throws -> HTTPResponse {
         onRequest(request)
     }
 
     func stream(_ request: HTTPRequest) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
-            continuation.finish()
+        streamCalls.append(request)
+        onStream?(request)
+        if !streamBehaviors.isEmpty {
+            return makeStream(streamBehaviors.removeFirst())
+        }
+        if hangStream {
+            return makeStream(.hang(streamChunks))
+        }
+        if let streamError {
+            return makeStream(.statusError(streamError))
+        }
+        return makeStream(.chunks(streamChunks))
+    }
+
+    private func makeStream(_ behavior: MockStreamBehavior) -> AsyncThrowingStream<Data, Error> {
+        switch behavior {
+        case .chunks(let chunks):
+            return AsyncThrowingStream { continuation in
+                for chunk in chunks {
+                    continuation.yield(chunk)
+                }
+                continuation.finish()
+            }
+        case .statusError(let error):
+            return AsyncThrowingStream { continuation in
+                continuation.finish(throwing: error)
+            }
+        case .hang(let chunks):
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    do {
+                        for chunk in chunks {
+                            try Task.checkCancellation()
+                            continuation.yield(chunk)
+                        }
+                        while !Task.isCancelled {
+                            try await Task.sleep(nanoseconds: 20_000_000)
+                        }
+                        continuation.finish()
+                    } catch {
+                        continuation.finish()
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
         }
     }
 }

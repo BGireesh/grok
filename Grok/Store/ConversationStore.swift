@@ -77,4 +77,8 @@ final class ConversationStore {
         try context.save()
         return message
     }
+
+    func save() throws {
+        try context.save()
+    }
 }
