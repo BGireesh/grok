@@ -3,8 +3,6 @@ import SwiftUI
 struct AuthGateView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showingAPIKeySheet = false
-    @State private var apiKey = ""
-    @State private var apiKeyError: String?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -24,8 +22,6 @@ struct AuthGateView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 Button("Use API key") {
-                    apiKey = ""
-                    apiKeyError = nil
                     showingAPIKeySheet = true
                 }
             }
@@ -50,20 +46,30 @@ struct AuthGateView: View {
         .frame(minWidth: 640, minHeight: 480)
         .padding()
         .sheet(isPresented: $showingAPIKeySheet) {
-            apiKeySheet
+            APIKeyEntrySheet(isPresented: $showingAPIKeySheet)
+                .environmentObject(model)
         }
         .sheet(isPresented: $model.showingDeviceCodeSheet, onDismiss: {
             if model.isWaitingForSignIn && !model.auth.isAuthenticated {
                 model.cancelAuthenticate()
             }
         }) {
-            deviceCodeSheet
+            DeviceCodeSignInSheet()
+                .environmentObject(model)
         }
     }
+}
 
-    private var apiKeySheet: some View {
+struct APIKeyEntrySheet: View {
+    var title = "Use API key"
+    @EnvironmentObject private var model: AppModel
+    @Binding var isPresented: Bool
+    @State private var apiKey = ""
+    @State private var apiKeyError: String?
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Use API key")
+            Text(title)
                 .font(.headline)
             SecureField("xai-…", text: $apiKey)
             if let apiKeyError {
@@ -74,11 +80,11 @@ struct AuthGateView: View {
             HStack {
                 Spacer()
                 Button("Cancel") {
-                    showingAPIKeySheet = false
+                    isPresented = false
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    Task { await saveAPIKey() }
+                    Task { await save() }
                 }
                 .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.defaultAction)
@@ -88,7 +94,25 @@ struct AuthGateView: View {
         .frame(width: 380)
     }
 
-    private var deviceCodeSheet: some View {
+    private func save() async {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await model.submitAPIKey(key)
+            apiKey = ""
+            apiKeyError = nil
+            isPresented = false
+        } catch AuthError.invalidAPIKey {
+            apiKeyError = "That API key was rejected."
+        } catch {
+            apiKeyError = "Could not verify that API key."
+        }
+    }
+}
+
+struct DeviceCodeSignInSheet: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Finish signing in")
                 .font(.headline)
@@ -115,19 +139,5 @@ struct AuthGateView: View {
         }
         .padding(20)
         .frame(width: 420)
-    }
-
-    private func saveAPIKey() async {
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try await model.submitAPIKey(key)
-            apiKey = ""
-            apiKeyError = nil
-            showingAPIKeySheet = false
-        } catch AuthError.invalidAPIKey {
-            apiKeyError = "That API key was rejected."
-        } catch {
-            apiKeyError = "Could not verify that API key."
-        }
     }
 }

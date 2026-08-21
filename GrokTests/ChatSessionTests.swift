@@ -97,6 +97,28 @@ struct ChatSessionTests {
         #expect(env.auth.activeKind == .apiKey)
     }
 
+    @Test func rateLimitedSurfacesRetryAfter() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.streamError = HTTPStatusError(
+            status: 429,
+            headers: ["Retry-After": "7"],
+            body: Data()
+        )
+        env.http.onRequest = { _ in
+            HTTPResponse(status: 429, headers: ["Retry-After": "7"], body: Data())
+        }
+
+        await env.session.send(conversation: env.conversation, text: "hello", attachmentIDs: [])
+
+        let assistant = try #require(
+            env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.last
+        )
+        #expect(assistant.role == .assistant)
+        #expect(assistant.status == .error)
+        #expect(assistant.errorMessage?.contains("7") == true)
+    }
+
     @Test func unauthorizedRetriesOnceThenCompletes() async throws {
         let env = try Env.oauthUnexpired()
         defer { env.cleanup() }

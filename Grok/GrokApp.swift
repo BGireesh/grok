@@ -4,63 +4,66 @@ import SwiftUI
 @main
 struct GrokApp: App {
     @StateObject private var model = AppModel.live()
+    @AppStorage("appearance") private var appearance = AppearanceSetting.system.rawValue
 
     var body: some Scene {
         WindowGroup {
-            if model.auth.isAuthenticated {
-                MainSplitView()
-                    .environmentObject(model)
-                    .environmentObject(model.chatSession)
-                    .modelContainer(model.container)
-            } else {
-                AuthGateView()
-                    .environmentObject(model)
-            }
+            root
+                .preferredColorScheme(AppearanceSetting.colorScheme(for: appearance))
         }
         .defaultSize(width: 1100, height: 740)
         .windowResizability(.contentMinSize)
-        Settings {
-            SettingsPlaceholder()
-                .environmentObject(model)
-        }
         .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("About Grok") {}
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("New Chat") {
-                    model.createChat()
-                }
-                .keyboardShortcut("n")
-                .disabled(!model.auth.isAuthenticated)
-            }
+            GrokCommands(model: model)
+        }
+
+        Window("About Grok", id: GrokCommands.aboutWindowID) {
+            AboutView()
+                .preferredColorScheme(AppearanceSetting.colorScheme(for: appearance))
+        }
+        .windowResizability(.contentSize)
+        .defaultSize(width: 380, height: 220)
+        .defaultPosition(.center)
+
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+                .preferredColorScheme(AppearanceSetting.colorScheme(for: appearance))
+        }
+    }
+
+    @ViewBuilder
+    private var root: some View {
+        if model.auth.isAuthenticated {
+            MainSplitView()
+                .environmentObject(model)
+                .environmentObject(model.chatSession)
+                .modelContainer(model.container)
+        } else {
+            AuthGateView()
+                .environmentObject(model)
         }
     }
 }
 
-struct SettingsPlaceholder: View {
-    @EnvironmentObject private var model: AppModel
+private struct GrokCommands: Commands {
+    static let aboutWindowID = "about"
 
-    var body: some View {
-        Form {
-            if model.auth.isAuthenticated {
-                if let name = model.auth.userName, !name.isEmpty {
-                    Text(name)
-                }
-                if let email = model.auth.userEmail, !email.isEmpty {
-                    Text(email)
-                        .foregroundStyle(.secondary)
-                }
-                Button("Sign out") {
-                    Task { await model.signOut() }
-                }
-            } else {
-                Text("Not signed in")
-                    .foregroundStyle(.secondary)
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Grok") {
+                openWindow(id: Self.aboutWindowID)
             }
         }
-        .formStyle(.grouped)
-        .frame(minWidth: 320, minHeight: 140)
-        .padding()
+        CommandGroup(replacing: .newItem) {
+            Button("New Chat") {
+                model.createChat()
+            }
+            .keyboardShortcut("n")
+            .disabled(!model.auth.isAuthenticated)
+        }
     }
 }

@@ -3,6 +3,8 @@
 worktrees/
 .superpowers/
 DerivedData/
+.derivedData/
+build/
 .build/
 xcuserdata/
 *.xcuserstate
