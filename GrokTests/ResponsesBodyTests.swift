@@ -174,6 +174,34 @@ struct ResponsesBodyTests {
         #expect(part["type"] as? String == "output_text")
         #expect(part["text"] as? String == "42")
     }
+
+    @Test func functionToolsMergeWithSearchTools() throws {
+        let schema = Data(#"{"type":"object"}"#.utf8)
+        let data = try ResponsesBody.encode(
+            model: "grok-4.6",
+            effort: .high,
+            searchEnabled: true,
+            turns: [
+                ChatTurnInput(
+                    role: .user,
+                    text: "hi",
+                    status: .complete,
+                    imageDataURLs: [],
+                    extraTextParts: [],
+                    encryptedReasoning: nil
+                ),
+            ],
+            functionTools: [
+                ToolDefinition(name: "hubspot__search", description: "search", jsonSchema: schema),
+            ]
+        )
+        let obj = try jsonObject(data)
+        let tools = try #require(obj["tools"] as? [Any])
+        #expect(tools.count == 3)
+        let fn = try #require(tools[2] as? [String: Any])
+        #expect(fn["type"] as? String == "function")
+        #expect(fn["name"] as? String == "hubspot__search")
+    }
 }
 
 private func jsonObject(_ data: Data) throws -> [String: Any] {

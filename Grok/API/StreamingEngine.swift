@@ -6,6 +6,7 @@ enum StreamEvent: Equatable, Sendable {
     case searchStarted(kind: String)
     case citations([String])
     case encryptedReasoning(Data)
+    case functionCall(name: String, callId: String, arguments: String)
     case completed
     case error(String)
 }
@@ -137,6 +138,10 @@ enum StreamingEngine {
             if let url = annotationURL(in: json) {
                 events.append(.citations([url]))
             }
+        case "response.function_call_arguments.done":
+            if let call = functionCall(in: json) {
+                events.append(call)
+            }
         case "response.completed":
             events.append(.completed)
         case "error":
@@ -155,6 +160,8 @@ enum StreamingEngine {
                     events.append(.searchStarted(kind: "web"))
                 } else if itemType == "x_search_call" {
                     events.append(.searchStarted(kind: "x"))
+                } else if itemType == "function_call", let call = functionCall(in: item) {
+                    events.append(call)
                 }
             }
         }
@@ -209,6 +216,14 @@ enum StreamingEngine {
             if let dict = item as? [String: Any] { return dict["url"] as? String }
             return nil
         }
+    }
+
+    private static func functionCall(in json: [String: Any]) -> StreamEvent? {
+        let name = json["name"] as? String ?? ""
+        let callId = (json["call_id"] as? String) ?? (json["id"] as? String) ?? ""
+        let arguments = json["arguments"] as? String ?? "{}"
+        guard !name.isEmpty, !callId.isEmpty else { return nil }
+        return .functionCall(name: name, callId: callId, arguments: arguments)
     }
 
     private static func errorMessage(in json: [String: Any]) -> String {

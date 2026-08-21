@@ -6,6 +6,10 @@ Requires **macOS 15+** (arm64-first). Licensed under the [MIT License](LICENSE).
 
 OAuth may show **“Grok Build”** on the consent screen. That is the public xAI client this app uses; this project is still unofficial and not affiliated with xAI.
 
+## Connectors
+
+Sidebar **Connectors** opens a marketplace for Cloudflare, HubSpot, Datadog, Grafana, and Metabase. Connect with browser OAuth when the MCP server supports it, or paste API keys. Tools are prefixed (`hubspot__…`) and called from chat.
+
 ## Build
 
 ```bash

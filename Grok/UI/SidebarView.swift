@@ -23,6 +23,13 @@ struct SidebarView: View {
             }
             .buttonStyle(.bordered)
             .padding(.horizontal, 12)
+            .padding(.bottom, 4)
+
+            Button("Connectors") {
+                model.showingMarketplace = true
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
             List(conversations, id: \.id, selection: $model.selectedConversationID) { conversation in

@@ -246,6 +246,38 @@ struct ChatSessionTests {
         #expect(!input.isEmpty)
     }
 
+    @Test func functionCallExecutesToolAndContinues() async throws {
+        let schema = Data(#"{"type":"object"}"#.utf8)
+        let fake = FakeToolSurface(
+            tools: [ToolDefinition(name: "hubspot__search", description: "search", jsonSchema: schema)]
+        )
+        let env = try Env.apiKey(toolProvider: ArrayToolProvider([fake]))
+        defer { env.cleanup() }
+        let callSSE = """
+        data: {"type":"response.output_item.added","item":{"type":"function_call","name":"hubspot__search","call_id":"c1","arguments":"{}"}}
+
+        data: {"type":"response.completed"}
+
+        """
+        env.http.streamBehaviors = [
+            .chunks([Data(callSSE.utf8)]),
+            .chunks([sseDeltas(["done"])]),
+        ]
+
+        await env.session.send(conversation: env.conversation, text: "find acme", attachmentIDs: [])
+
+        #expect(fake.calls == 1)
+        #expect(env.http.streamCalls.count == 2)
+        let second = try jsonObject(try #require(env.http.streamCalls.last?.body))
+        let input = try #require(second["input"] as? [Any])
+        let types = input.compactMap { ($0 as? [String: Any])?["type"] as? String }
+        #expect(types.contains("function_call"))
+        #expect(types.contains("function_call_output"))
+        let assistant = try #require(env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.last)
+        #expect(assistant.text == "done")
+        #expect(assistant.status == .complete)
+    }
+
     @Test func imaginePersistsPromptWritesB64AndCompletes() async throws {
         let env = try Env.apiKey()
         defer { env.cleanup() }
@@ -494,8 +526,8 @@ private struct Env {
     let session: ChatSession
     let conversation: Conversation
 
-    static func apiKey(searchEnabled: Bool = false) throws -> Env {
-        try Env(kind: .apiKey, searchEnabled: searchEnabled)
+    static func apiKey(searchEnabled: Bool = false, toolProvider: (any ToolProviding)? = nil) throws -> Env {
+        try Env(kind: .apiKey, searchEnabled: searchEnabled, toolProvider: toolProvider)
     }
 
     static func oauthUnexpired() throws -> Env {
@@ -504,7 +536,7 @@ private struct Env {
 
     private enum Kind { case apiKey, oauth }
 
-    private init(kind: Kind, searchEnabled: Bool) throws {
+    private init(kind: Kind, searchEnabled: Bool, toolProvider: (any ToolProviding)? = nil) throws {
         let schema = Schema([Conversation.self, Message.self, Grok.Attachment.self])
         let configuration = ModelConfiguration(
             UUID().uuidString,
@@ -549,7 +581,7 @@ private struct Env {
             client: XAIClient(http: http),
             store: store,
             attachments: files,
-            tools: []
+            toolProvider: toolProvider
         )
         conversation = try store.create(
             modelID: "grok-4.6",
@@ -630,3 +662,17 @@ private func waitUntil(timeout: TimeInterval = 1.5, _ condition: @MainActor () -
 }
 
 private struct WaitTimeout: Error {}
+
+private final class FakeToolSurface: ToolSurface, @unchecked Sendable {
+    var tools: [ToolDefinition]
+    var calls = 0
+
+    init(tools: [ToolDefinition]) {
+        self.tools = tools
+    }
+
+    func call(_ name: String, arguments: Data) async throws -> Data {
+        calls += 1
+        return Data(#"{"ok":true}"#.utf8)
+    }
+}

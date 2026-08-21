@@ -14,7 +14,9 @@ enum ResponsesBody {
         model: String,
         effort: Effort?,
         searchEnabled: Bool,
-        turns: [ChatTurnInput]
+        turns: [ChatTurnInput],
+        functionTools: [ToolDefinition] = [],
+        extraInput: [Any] = []
     ) throws -> Data {
         var body: [String: Any] = [
             "model": model,
@@ -22,12 +24,27 @@ enum ResponsesBody {
         ]
 
         var include = ["reasoning.encrypted_content"]
+        var tools: [Any] = []
         if searchEnabled {
             include.append("web_search_call.action.sources")
-            body["tools"] = [
-                ["type": "web_search"],
-                ["type": "x_search"],
+            tools.append(["type": "web_search"])
+            tools.append(["type": "x_search"])
+        }
+        for tool in functionTools {
+            var entry: [String: Any] = [
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
             ]
+            if let schema = try? JSONSerialization.jsonObject(with: tool.jsonSchema) {
+                entry["parameters"] = schema
+            } else {
+                entry["parameters"] = ["type": "object"]
+            }
+            tools.append(entry)
+        }
+        if !tools.isEmpty {
+            body["tools"] = tools
         }
         body["include"] = include
 
@@ -50,7 +67,7 @@ enum ResponsesBody {
             }
             input.append(messageObject(for: turn))
         }
-        body["input"] = input
+        body["input"] = input + extraInput
 
         return try JSONSerialization.data(withJSONObject: body)
     }

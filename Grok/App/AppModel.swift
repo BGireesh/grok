@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     let client: XAIClient
     let chatSession: ChatSession
     let catalogCache: ModelCatalogCache
+    let connectors: ConnectorManager
 
     @Published var selectedConversationID: UUID?
     @Published private(set) var catalog: [ModelInfo] = ModelCatalog.fallbackChat.map {
@@ -25,6 +26,7 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var showsAPIKeyCTA = false
     @Published var persistenceError: String?
+    @Published var showingMarketplace = false
 
     var loopbackCodeTimeout: TimeInterval = 300
 
@@ -54,7 +56,8 @@ final class AppModel: ObservableObject {
             ),
             http: http,
             catalogDirectory: FileManager.default.temporaryDirectory
-                .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true),
+            secrets: MemorySecretStore()
         )
     }
 
@@ -66,7 +69,8 @@ final class AppModel: ObservableObject {
         attachments: AttachmentStore,
         http: any HTTPPerforming,
         catalogDirectory: URL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true),
+        secrets: any SecretStore
     ) {
         self.auth = auth
         self.oauth = oauth
@@ -75,16 +79,23 @@ final class AppModel: ObservableObject {
         self.attachments = attachments
         let store = ConversationStore(container: container)
         let client = XAIClient(http: http)
+        let connectors = ConnectorManager(
+            http: http,
+            secrets: secrets,
+            openURL: openURL
+        )
         let chatSession = ChatSession(
             auth: auth,
             client: client,
             store: store,
-            attachments: attachments
+            attachments: attachments,
+            toolProvider: connectors
         )
         self.store = store
         self.client = client
         self.chatSession = chatSession
         self.catalogCache = ModelCatalogCache(directory: catalogDirectory)
+        self.connectors = connectors
         authCancellable = auth.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -104,8 +115,9 @@ final class AppModel: ObservableObject {
         let http = URLSessionHTTP()
         let clock = SystemClock()
         let oauth = OAuthClient(http: http, clock: clock)
+        let secrets = KeychainSecretStore()
         let auth = AuthService(
-            store: KeychainSecretStore(),
+            store: secrets,
             oauth: oauth,
             clock: clock,
             modelsValidator: { key in
@@ -124,7 +136,8 @@ final class AppModel: ObservableObject {
             container: container,
             attachments: AttachmentStore(),
             http: http,
-            catalogDirectory: ModelCatalogCache.applicationSupportDirectory
+            catalogDirectory: ModelCatalogCache.applicationSupportDirectory,
+            secrets: secrets
         )
         model.persistenceError = persistenceError
         return model

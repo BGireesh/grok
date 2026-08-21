@@ -83,6 +83,18 @@ struct StreamingEngineTests {
         }
         #expect(count == 1)
     }
+
+    @Test func functionCallItemIsParsed() {
+        let sse = """
+        data: {"type":"response.output_item.added","item":{"type":"function_call","name":"hubspot__search","call_id":"c1","arguments":"{\\"q\\":\\"acme\\"}"}}
+
+        data: {"type":"response.completed"}
+
+        """
+        let events = StreamingEngine.events(from: Data(sse.utf8))
+        #expect(events.contains(.functionCall(name: "hubspot__search", callId: "c1", arguments: #"{"q":"acme"}"#)))
+        #expect(events.contains(.completed))
+    }
 }
 
 private enum ProbeError: Error { case boom }

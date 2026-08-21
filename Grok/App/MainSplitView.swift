@@ -24,6 +24,10 @@ struct MainSplitView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             AppErrorBanner()
         }
+        .sheet(isPresented: $model.showingMarketplace) {
+            MarketplaceView()
+                .environmentObject(model.connectors)
+        }
         .onAppear(perform: ensureSelection)
         .onChange(of: conversations.map(\.id)) { _, _ in
             ensureSelection()

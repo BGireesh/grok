@@ -13,7 +13,7 @@ final class ChatSession: ObservableObject {
     private let client: XAIClient
     private let store: ConversationStore
     private let attachments: AttachmentStore
-    private let tools: [any ToolSurface]
+    private let toolProvider: any ToolProviding
     private var inFlight: Task<Void, Never>?
 
     init(
@@ -21,13 +21,14 @@ final class ChatSession: ObservableObject {
         client: XAIClient,
         store: ConversationStore,
         attachments: AttachmentStore,
-        tools: [any ToolSurface] = []
+        tools: [any ToolSurface] = [],
+        toolProvider: (any ToolProviding)? = nil
     ) {
         self.auth = auth
         self.client = client
         self.store = store
         self.attachments = attachments
-        self.tools = tools
+        self.toolProvider = toolProvider ?? ArrayToolProvider(tools)
     }
 
     func imagine(conversation: Conversation, prompt: String, options: ImagineOptions) async {
@@ -265,23 +266,40 @@ final class ChatSession: ObservableObject {
             try Task.checkCancellation()
             let turns = buildTurns(from: conversation, excluding: assistant.id)
             let trimmed = ContextTrim.apply(turns, maxChars: 400_000)
-            let body = try ResponsesBody.encode(
-                model: conversation.modelID,
-                effort: conversation.effort,
-                searchEnabled: conversation.searchEnabled,
-                turns: trimmed
-            )
-            // v1: ToolSurface is an extension point; client function tools are never encoded.
-            _ = tools.isEmpty
-
-            try await withUnauthorizedRetry { bearer in
-                try await consumeStream(
-                    bearer: bearer,
-                    body: body,
-                    conversation: conversation,
-                    assistant: assistant
+            let functions = toolProvider.definitions()
+            var extraInput: [Any] = []
+            var round = 0
+            while round < 8 {
+                round += 1
+                let body = try ResponsesBody.encode(
+                    model: conversation.modelID,
+                    effort: conversation.effort,
+                    searchEnabled: conversation.searchEnabled,
+                    turns: trimmed,
+                    functionTools: functions,
+                    extraInput: extraInput
                 )
+                let outcome = try await withUnauthorizedRetry { bearer in
+                    try await consumeStream(
+                        bearer: bearer,
+                        body: body,
+                        conversation: conversation,
+                        assistant: assistant
+                    )
+                }
+                switch outcome {
+                case .completed, .failed:
+                    return
+                case .functionCalls(let calls):
+                    extraInput.append(contentsOf: try await executeTools(calls))
+                }
             }
+            persist(
+                assistant,
+                conversation: conversation,
+                status: .error,
+                messageError: "Tool loop exceeded 8 rounds."
+            )
         } catch is CancellationError {
             persist(assistant, conversation: conversation, status: .cancelled, messageError: nil)
         } catch let error as XAIError {
@@ -329,15 +347,28 @@ final class ChatSession: ObservableObject {
         persist(assistant, conversation: conversation, status: .error, messageError: mapError(error))
     }
 
+    private enum StreamOutcome {
+        case completed
+        case failed
+        case functionCalls([PendingToolCall])
+    }
+
+    private struct PendingToolCall {
+        var name: String
+        var callId: String
+        var arguments: String
+    }
+
     private func consumeStream(
         bearer: String,
         body: Data,
         conversation: Conversation,
         assistant: Message
-    ) async throws {
+    ) async throws -> StreamOutcome {
         let events = StreamingEngine.consume(client.streamResponses(bearer: bearer, body: body))
         var sawCompleted = false
         var streamError: String?
+        var calls: [PendingToolCall] = []
         for try await event in events {
             try Task.checkCancellation()
             apply(event, to: assistant)
@@ -346,6 +377,8 @@ final class ChatSession: ObservableObject {
                 sawCompleted = true
             case .error(let message):
                 streamError = message
+            case .functionCall(let name, let callId, let arguments):
+                calls.append(PendingToolCall(name: name, callId: callId, arguments: arguments))
             default:
                 break
             }
@@ -356,11 +389,14 @@ final class ChatSession: ObservableObject {
         try Task.checkCancellation()
         if let streamError {
             persist(assistant, conversation: conversation, status: .error, messageError: streamError)
-            return
+            return .failed
+        }
+        if !calls.isEmpty {
+            return .functionCalls(calls)
         }
         if sawCompleted {
             persist(assistant, conversation: conversation, status: .complete, messageError: nil)
-            return
+            return .completed
         }
         persist(
             assistant,
@@ -368,6 +404,37 @@ final class ChatSession: ObservableObject {
             status: .error,
             messageError: "The response ended unexpectedly. Please retry."
         )
+        return .failed
+    }
+
+    private func executeTools(_ calls: [PendingToolCall]) async throws -> [Any] {
+        var extra: [Any] = []
+        for call in calls {
+            activityChip = "Using \(call.name)"
+            extra.append([
+                "type": "function_call",
+                "call_id": call.callId,
+                "name": call.name,
+                "arguments": call.arguments,
+            ] as [String: Any])
+            let output: String
+            do {
+                let data = try await toolProvider.call(call.name, arguments: Data(call.arguments.utf8))
+                output = String(data: data, encoding: .utf8) ?? "{}"
+            } catch {
+                let escaped = error.localizedDescription
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                output = "{\"error\":\"\(escaped)\"}"
+            }
+            extra.append([
+                "type": "function_call_output",
+                "call_id": call.callId,
+                "output": output,
+            ] as [String: Any])
+        }
+        activityChip = nil
+        return extra
     }
 
     private func apply(_ event: StreamEvent, to assistant: Message) {
@@ -385,6 +452,8 @@ final class ChatSession: ObservableObject {
             assistant.citationsJSON = mergeCitations(assistant.citationsJSON, urls)
         case .encryptedReasoning(let data):
             assistant.encryptedReasoning = data
+        case .functionCall(let name, _, _):
+            activityChip = "Using \(name)"
         case .completed, .error:
             break
         }
