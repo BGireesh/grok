@@ -115,6 +115,36 @@ struct ConversationStoreTests {
         #expect(conversation.effortRaw == nil)
         #expect(conversation.searchEnabled == false)
     }
+
+    @Test func createReadsNewChatDefaultsFromUserDefaults() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        let suite = "Grok.NewChatDefaults.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fallback = try harness.store.create(defaults: defaults)
+        #expect(fallback.modelID == "grok-4.6")
+        #expect(fallback.effort == .high)
+        #expect(fallback.searchEnabled == false)
+
+        defaults.set("grok-4.3", forKey: "defaultModelID")
+        defaults.set("none", forKey: "defaultEffort")
+        defaults.set(true, forKey: "defaultSearchEnabled")
+        let custom = try harness.store.create(defaults: defaults)
+        #expect(custom.modelID == "grok-4.3")
+        #expect(custom.effort == Effort.none)
+        #expect(custom.effortRaw == "none")
+        #expect(custom.searchEnabled == true)
+
+        defaults.set("grok-build-0.1", forKey: "defaultModelID")
+        defaults.set("high", forKey: "defaultEffort")
+        let omitted = try harness.store.create(defaults: defaults)
+        #expect(omitted.modelID == "grok-build-0.1")
+        #expect(omitted.effort == nil)
+        #expect(omitted.effortRaw == nil)
+    }
 }
 
 @MainActor

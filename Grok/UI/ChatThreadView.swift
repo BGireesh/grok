@@ -37,7 +37,7 @@ struct ChatThreadView: View {
                     .onSubmit(commitTitle)
             }
             ToolbarItemGroup(placement: .automatic) {
-                ConversationToolbar()
+                ConversationToolbar(conversation: conversation)
                 if let chip = chatSession.activityChip {
                     Text(chip)
                         .font(.caption)
@@ -188,14 +188,6 @@ struct ChatThreadView: View {
         let growth = new.contentHeight - old.contentHeight
         let userOffset = new.distanceFromBottom - max(growth, 0)
         userPinnedToBottom = userOffset <= 40
-    }
-}
-
-struct ConversationToolbar: View {
-    var body: some View {
-        HStack {
-            EmptyView()
-        }
     }
 }
 

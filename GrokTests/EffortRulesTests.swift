@@ -35,4 +35,15 @@ struct EffortRulesTests {
         #expect(EffortRules.allowed(for: "some-other-model") == [])
         #expect(EffortRules.default(for: "some-other-model") == nil)
     }
+
+    @Test func toolbarPickerTagsOptionalSomeNoneNotNil() {
+        let allowed = EffortRules.allowed(for: "grok-4.3")
+        #expect(allowed.contains(Effort.none))
+        let tags: [Effort?] = allowed.map { Optional.some($0) }
+        #expect(tags.contains(Optional.some(Effort.none)))
+        #expect(!tags.contains(Optional.none))
+        #expect(EffortRules.encode(effort: Optional.some(Effort.none), modelID: "grok-4.3") == "none")
+        #expect(EffortRules.encode(effort: Optional.none, modelID: "grok-4.3") == nil)
+        #expect(EffortRules.allowed(for: "grok-build-0.1").isEmpty)
+    }
 }

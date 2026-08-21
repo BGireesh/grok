@@ -12,8 +12,12 @@ final class AppModel: ObservableObject {
     let attachments: AttachmentStore
     let client: XAIClient
     let chatSession: ChatSession
+    let catalogCache: ModelCatalogCache
 
     @Published var selectedConversationID: UUID?
+    @Published private(set) var catalog: [ModelInfo] = ModelCatalog.fallbackChat.map {
+        ModelInfo(id: $0, kind: .chat)
+    }
     @Published var isWaitingForSignIn = false
     @Published var showingDeviceCodeSheet = false
     @Published var deviceUserCode: String?
@@ -27,6 +31,7 @@ final class AppModel: ObservableObject {
     private var loginTask: Task<Void, Never>?
     private var loginGeneration = 0
     private var loopbackServer: LoopbackServer?
+    private var catalogTask: Task<Void, Never>?
 
     convenience init(
         auth: AuthService,
@@ -42,7 +47,9 @@ final class AppModel: ObservableObject {
                 root: FileManager.default.temporaryDirectory
                     .appendingPathComponent("GrokAppModel-\(UUID().uuidString)", isDirectory: true)
             ),
-            http: URLSessionHTTP()
+            http: URLSessionHTTP(),
+            catalogDirectory: FileManager.default.temporaryDirectory
+                .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true)
         )
     }
 
@@ -52,7 +59,9 @@ final class AppModel: ObservableObject {
         openURL: @escaping @Sendable (URL) -> Void,
         container: ModelContainer,
         attachments: AttachmentStore,
-        http: any HTTPPerforming
+        http: any HTTPPerforming,
+        catalogDirectory: URL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true)
     ) {
         self.auth = auth
         self.oauth = oauth
@@ -70,11 +79,15 @@ final class AppModel: ObservableObject {
         self.store = store
         self.client = client
         self.chatSession = chatSession
+        self.catalogCache = ModelCatalogCache(directory: catalogDirectory)
         authCancellable = auth.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
         chatCancellable = chatSession.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
+        }
+        if auth.isAuthenticated {
+            refreshCatalog()
         }
     }
 
@@ -100,21 +113,36 @@ final class AppModel: ObservableObject {
             },
             container: makeOnDiskContainer(),
             attachments: AttachmentStore(),
-            http: http
+            http: http,
+            catalogDirectory: ModelCatalogCache.applicationSupportDirectory
         )
     }
 
     func createChat() {
-        let modelID = ModelCatalog.defaultChat(in: [])
         do {
-            let conversation = try store.create(
-                modelID: modelID,
-                effort: EffortRules.default(for: modelID),
-                searchEnabled: false
-            )
+            let conversation = try store.create()
             selectedConversationID = conversation.id
         } catch {
             errorMessage = "Could not create a chat."
+        }
+    }
+
+    func refreshCatalog() {
+        catalogTask?.cancel()
+        catalogTask = Task { await self.performCatalogRefresh() }
+    }
+
+    private func performCatalogRefresh() async {
+        do {
+            try Task.checkCancellation()
+            let bearer = try await auth.accessToken()
+            try Task.checkCancellation()
+            let models = await catalogCache.refresh(using: client, bearer: bearer, now: Date())
+            guard !Task.isCancelled else { return }
+            catalog = models
+        } catch {
+            guard !Task.isCancelled else { return }
+            catalog = await catalogCache.snapshot()
         }
     }
 
@@ -141,6 +169,7 @@ final class AppModel: ObservableObject {
     func submitAPIKey(_ key: String) async throws {
         errorMessage = nil
         try await auth.signInWithAPIKey(key)
+        refreshCatalog()
     }
 
     func signOut() async {
@@ -166,6 +195,7 @@ final class AppModel: ObservableObject {
             deviceUserCode = nil
             deviceVerificationURL = nil
             errorMessage = nil
+            refreshCatalog()
         } catch is CancellationError {
             if isCurrentLogin(generation) {
                 errorMessage = nil

@@ -1,6 +1,27 @@
 import Foundation
 import SwiftData
 
+enum NewChatDefaults {
+    static let modelIDKey = "defaultModelID"
+    static let effortKey = "defaultEffort"
+    static let searchEnabledKey = "defaultSearchEnabled"
+
+    static func modelID(in defaults: UserDefaults = .standard) -> String {
+        let value = defaults.string(forKey: modelIDKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? "grok-4.6" : value
+    }
+
+    static func effort(in defaults: UserDefaults = .standard) -> Effort? {
+        guard let raw = defaults.string(forKey: effortKey) else { return .high }
+        return Effort(rawValue: raw)
+    }
+
+    static func searchEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: searchEnabledKey) != nil else { return false }
+        return defaults.bool(forKey: searchEnabledKey)
+    }
+}
+
 @MainActor
 final class ConversationStore {
     private let container: ModelContainer
@@ -11,6 +32,22 @@ final class ConversationStore {
 
     private var context: ModelContext {
         container.mainContext
+    }
+
+    func create(defaults: UserDefaults = .standard) throws -> Conversation {
+        let modelID = NewChatDefaults.modelID(in: defaults)
+        var effort = NewChatDefaults.effort(in: defaults)
+        let allowed = EffortRules.allowed(for: modelID)
+        if allowed.isEmpty {
+            effort = nil
+        } else if let current = effort, !allowed.contains(current) {
+            effort = EffortRules.default(for: modelID)
+        }
+        return try create(
+            modelID: modelID,
+            effort: effort,
+            searchEnabled: NewChatDefaults.searchEnabled(in: defaults)
+        )
     }
 
     func create(modelID: String, effort: Effort?, searchEnabled: Bool) throws -> Conversation {
