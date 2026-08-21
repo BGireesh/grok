@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MessageBubbleView: View {
@@ -80,9 +81,24 @@ struct MessageBubbleView: View {
     }
 
     private var assistantText: some View {
-        (Text(MarkdownText.attributed(message.text)) + Text(showCursor ? "▍" : ""))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let blocks = MarkdownText.blocks(message.text)
+        return VStack(alignment: .leading, spacing: 10) {
+            if blocks.isEmpty, showCursor {
+                Text("▍")
+            }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                let isLast = index == blocks.count - 1
+                switch block {
+                case .prose(let source):
+                    (Text(MarkdownText.attributed(source)) + Text(showCursor && isLast ? "▍" : ""))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .code(let language, let code):
+                    CodeBlockView(language: language, code: code, showCursor: showCursor && isLast)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -141,5 +157,33 @@ struct MessageBubbleView: View {
         } else if !isStreaming {
             thinkingExpanded = false
         }
+    }
+}
+
+private struct CodeBlockView: View {
+    var language: String?
+    var code: String
+    var showCursor: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(language?.isEmpty == false ? language! : "Code")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                }
+                .buttonStyle(.borderless)
+            }
+            Text(code + (showCursor ? "▍" : ""))
+                .font(.system(.body, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

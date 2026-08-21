@@ -185,15 +185,9 @@ struct ChatThreadView: View {
     }
 
     private func updatePin(old: ScrollSnapshot, new: ScrollSnapshot) {
-        if new.distanceFromBottom <= 40 {
-            userPinnedToBottom = true
-            return
-        }
-        let contentGrew = new.contentHeight > old.contentHeight + 1
-        if contentGrew, userPinnedToBottom {
-            return
-        }
-        userPinnedToBottom = false
+        let growth = new.contentHeight - old.contentHeight
+        let userOffset = new.distanceFromBottom - max(growth, 0)
+        userPinnedToBottom = userOffset <= 40
     }
 }
 
