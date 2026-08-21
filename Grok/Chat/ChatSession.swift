@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 final class ChatSession: ObservableObject {
     @Published private(set) var isStreaming = false
     @Published var activityChip: String?
+    @Published var errorMessage: String?
+    @Published var showsAPIKeyCTA = false
 
     private let auth: AuthService
     private let client: XAIClient
@@ -32,6 +34,7 @@ final class ChatSession: ObservableObject {
         guard !isStreaming else { return }
         isStreaming = true
         activityChip = nil
+        clearBanner()
         defer { finishStreaming() }
 
         do {
@@ -56,7 +59,7 @@ final class ChatSession: ObservableObject {
                 options: options
             )
         } catch {
-            // Persist failed before a turn could start.
+            reportPersistFailure()
         }
     }
 
@@ -64,6 +67,7 @@ final class ChatSession: ObservableObject {
         guard !isStreaming else { return }
         isStreaming = true
         activityChip = nil
+        clearBanner()
         defer { finishStreaming() }
 
         do {
@@ -83,7 +87,7 @@ final class ChatSession: ObservableObject {
             )
             await runTurn(conversation: conversation, assistant: assistant)
         } catch {
-            // Persist failed before a turn could start.
+            reportPersistFailure()
         }
     }
 
@@ -91,10 +95,15 @@ final class ChatSession: ObservableObject {
         inFlight?.cancel()
     }
 
+    func dismissBanner() {
+        clearBanner()
+    }
+
     func retry(conversation: Conversation) async {
         guard !isStreaming else { return }
         isStreaming = true
         activityChip = nil
+        clearBanner()
         defer { finishStreaming() }
 
         do {
@@ -125,7 +134,7 @@ final class ChatSession: ObservableObject {
             )
             await runTurn(conversation: conversation, assistant: assistant)
         } catch {
-            // Persist failed before a turn could start.
+            reportPersistFailure()
         }
     }
 
@@ -178,14 +187,8 @@ final class ChatSession: ObservableObject {
                 aspectRatio: aspect
             )
 
-            var bearer = try await auth.accessToken()
-            let response: Data
-            do {
-                response = try await client.generateImages(bearer: bearer, body: body)
-            } catch XAIError.unauthorized {
-                try Task.checkCancellation()
-                bearer = try await auth.accessToken()
-                response = try await client.generateImages(bearer: bearer, body: body)
+            let response = try await withUnauthorizedRetry { bearer in
+                try await client.generateImages(bearer: bearer, body: body)
             }
 
             try Task.checkCancellation()
@@ -221,31 +224,28 @@ final class ChatSession: ObservableObject {
                 wroteAny = true
             }
             if wroteAny {
-                persist(assistant, conversation: conversation, status: .complete, errorMessage: nil)
+                persist(assistant, conversation: conversation, status: .complete, messageError: nil)
             } else {
                 persist(
                     assistant,
                     conversation: conversation,
                     status: .error,
-                    errorMessage: "No images were generated."
+                    messageError: "No images were generated."
                 )
             }
         } catch is CancellationError {
-            persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+            persist(assistant, conversation: conversation, status: .cancelled, messageError: nil)
         } catch let error as XAIError {
-            if case .unauthorized = error, auth.activeKind == .oauth {
-                await auth.signOut()
-            }
-            persist(assistant, conversation: conversation, status: .error, errorMessage: mapError(error))
+            await handleXAIError(error, assistant: assistant, conversation: conversation)
         } catch {
             if Task.isCancelled {
-                persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+                persist(assistant, conversation: conversation, status: .cancelled, messageError: nil)
             } else {
                 persist(
                     assistant,
                     conversation: conversation,
                     status: .error,
-                    errorMessage: error.localizedDescription
+                    messageError: error.localizedDescription
                 )
             }
         }
@@ -274,17 +274,7 @@ final class ChatSession: ObservableObject {
             // v1: ToolSurface is an extension point; client function tools are never encoded.
             _ = tools.isEmpty
 
-            var bearer = try await auth.accessToken()
-            do {
-                try await consumeStream(
-                    bearer: bearer,
-                    body: body,
-                    conversation: conversation,
-                    assistant: assistant
-                )
-            } catch XAIError.unauthorized {
-                try Task.checkCancellation()
-                bearer = try await auth.accessToken()
+            try await withUnauthorizedRetry { bearer in
                 try await consumeStream(
                     bearer: bearer,
                     body: body,
@@ -293,24 +283,50 @@ final class ChatSession: ObservableObject {
                 )
             }
         } catch is CancellationError {
-            persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+            persist(assistant, conversation: conversation, status: .cancelled, messageError: nil)
         } catch let error as XAIError {
-            if case .unauthorized = error, auth.activeKind == .oauth {
-                await auth.signOut()
-            }
-            persist(assistant, conversation: conversation, status: .error, errorMessage: mapError(error))
+            await handleXAIError(error, assistant: assistant, conversation: conversation)
         } catch {
             if Task.isCancelled {
-                persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+                persist(assistant, conversation: conversation, status: .cancelled, messageError: nil)
             } else {
                 persist(
                     assistant,
                     conversation: conversation,
                     status: .error,
-                    errorMessage: error.localizedDescription
+                    messageError: error.localizedDescription
                 )
             }
         }
+    }
+
+    private func withUnauthorizedRetry<T>(
+        _ work: (String) async throws -> T
+    ) async throws -> T {
+        let first = try await auth.accessToken()
+        do {
+            return try await work(first)
+        } catch XAIError.unauthorized {
+            try Task.checkCancellation()
+            guard auth.activeKind == .oauth else { throw XAIError.unauthorized }
+            let refreshed = try await auth.accessToken(forceRefresh: true)
+            return try await work(refreshed)
+        }
+    }
+
+    private func handleXAIError(
+        _ error: XAIError,
+        assistant: Message,
+        conversation: Conversation
+    ) async {
+        if case .unauthorized = error, auth.activeKind == .oauth {
+            await auth.signOut()
+        }
+        if case .notEntitled = error {
+            errorMessage = AuthError.notEntitledMessage
+            showsAPIKeyCTA = true
+        }
+        persist(assistant, conversation: conversation, status: .error, messageError: mapError(error))
     }
 
     private func consumeStream(
@@ -339,18 +355,18 @@ final class ChatSession: ObservableObject {
         }
         try Task.checkCancellation()
         if let streamError {
-            persist(assistant, conversation: conversation, status: .error, errorMessage: streamError)
+            persist(assistant, conversation: conversation, status: .error, messageError: streamError)
             return
         }
         if sawCompleted {
-            persist(assistant, conversation: conversation, status: .complete, errorMessage: nil)
+            persist(assistant, conversation: conversation, status: .complete, messageError: nil)
             return
         }
         persist(
             assistant,
             conversation: conversation,
             status: .error,
-            errorMessage: "The response ended unexpectedly. Please retry."
+            messageError: "The response ended unexpectedly. Please retry."
         )
     }
 
@@ -378,12 +394,27 @@ final class ChatSession: ObservableObject {
         _ assistant: Message,
         conversation: Conversation,
         status: MessageStatus,
-        errorMessage: String?
+        messageError: String?
     ) {
         assistant.status = status
-        assistant.errorMessage = errorMessage
+        assistant.errorMessage = messageError
         conversation.updatedAt = Date()
-        try? store.save()
+        do {
+            try store.save()
+        } catch {
+            reportPersistFailure()
+        }
+    }
+
+    private func clearBanner() {
+        errorMessage = nil
+        showsAPIKeyCTA = false
+    }
+
+    private func reportPersistFailure() {
+        if errorMessage == nil {
+            errorMessage = "Could not save this chat."
+        }
     }
 
     private func finishStreaming() {
@@ -464,7 +495,7 @@ final class ChatSession: ObservableObject {
     private func mapError(_ error: XAIError) -> String {
         switch error {
         case .notEntitled:
-            return "This account isn't entitled to this model. Add an API key in Settings."
+            return AuthError.notEntitledMessage
         case .unauthorized:
             return "Authentication failed. Please sign in again."
         case .rateLimited(let retryAfter):

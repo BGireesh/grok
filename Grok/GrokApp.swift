@@ -10,6 +10,7 @@ struct GrokApp: App {
         WindowGroup {
             root
                 .preferredColorScheme(AppearanceSetting.colorScheme(for: appearance))
+                .grokPersistenceAlert(model)
         }
         .defaultSize(width: 1100, height: 740)
         .windowResizability(.contentMinSize)
@@ -29,6 +30,7 @@ struct GrokApp: App {
             SettingsView()
                 .environmentObject(model)
                 .preferredColorScheme(AppearanceSetting.colorScheme(for: appearance))
+                .grokPersistenceAlert(model)
         }
     }
 
@@ -42,6 +44,22 @@ struct GrokApp: App {
         } else {
             AuthGateView()
                 .environmentObject(model)
+        }
+    }
+}
+
+private extension View {
+    func grokPersistenceAlert(_ model: AppModel) -> some View {
+        alert(
+            "Could not open the chat store",
+            isPresented: Binding(
+                get: { model.persistenceError != nil },
+                set: { if !$0 { model.persistenceError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { model.persistenceError = nil }
+        } message: {
+            Text(model.persistenceError ?? "")
         }
     }
 }

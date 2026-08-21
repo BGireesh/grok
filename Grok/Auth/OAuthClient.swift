@@ -1,6 +1,6 @@
 import Foundation
 
-struct UserInfo: Equatable, Sendable {
+struct UserInfo: Equatable, Codable, Sendable {
     var email: String?
     var name: String?
 }

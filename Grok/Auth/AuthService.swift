@@ -17,6 +17,7 @@ final class AuthService: ObservableObject {
         static let oauthTokens = "oauth.tokens"
         static let apiKey = "apiKey"
         static let activeKind = "activeKind"
+        static let userInfo = "oauth.userinfo"
     }
 
     init(
@@ -45,6 +46,10 @@ final class AuthService: ObservableObject {
             if Self.readTokens(from: store) != nil {
                 activeKind = .oauth
                 isAuthenticated = true
+                if let info = Self.readUserInfo(from: store) {
+                    userEmail = info.email
+                    userName = info.name
+                }
             } else {
                 activeKind = nil
                 isAuthenticated = false
@@ -55,7 +60,7 @@ final class AuthService: ObservableObject {
         }
     }
 
-    func accessToken() async throws -> String {
+    func accessToken(forceRefresh: Bool = false) async throws -> String {
         switch activeKind {
         case .apiKey:
             guard let data = try store.get(Keys.apiKey),
@@ -66,7 +71,7 @@ final class AuthService: ObservableObject {
             }
             return key
         case .oauth:
-            return try await oauthAccessToken()
+            return try await oauthAccessToken(forceRefresh: forceRefresh)
         case nil:
             throw AuthError.signedOut
         }
@@ -75,6 +80,8 @@ final class AuthService: ObservableObject {
     func signInWithAPIKey(_ key: String) async throws {
         try await modelsValidator(key)
         try store.set(Keys.apiKey, value: Data(key.utf8))
+        try store.delete(Keys.oauthTokens)
+        try store.delete(Keys.userInfo)
         try store.set(Keys.activeKind, value: Data(AuthKind.apiKey.rawValue.utf8))
         activeKind = .apiKey
         isAuthenticated = true
@@ -84,16 +91,33 @@ final class AuthService: ObservableObject {
 
     func completeOAuth(tokens: TokenSet) async throws {
         try persistTokens(tokens)
+        try store.delete(Keys.apiKey)
         try store.set(Keys.activeKind, value: Data(AuthKind.oauth.rawValue.utf8))
         activeKind = .oauth
         isAuthenticated = true
         do {
             let info = try await oauth.userInfo(accessToken: tokens.accessToken)
-            userEmail = info.email
-            userName = info.name
+            applyUserInfo(info)
+            try persistUserInfo(info)
         } catch {
-            userEmail = nil
-            userName = nil
+            if let existing = Self.readUserInfo(from: store) {
+                applyUserInfo(existing)
+            } else {
+                userEmail = nil
+                userName = nil
+            }
+        }
+    }
+
+    func refreshProfile() async {
+        guard activeKind == .oauth else { return }
+        do {
+            let token = try await accessToken()
+            let info = try await oauth.userInfo(accessToken: token)
+            applyUserInfo(info)
+            try persistUserInfo(info)
+        } catch {
+            // Keep name/email restored from disk.
         }
     }
 
@@ -104,17 +128,19 @@ final class AuthService: ObservableObject {
         try? store.delete(Keys.oauthTokens)
         try? store.delete(Keys.apiKey)
         try? store.delete(Keys.activeKind)
+        try? store.delete(Keys.userInfo)
         isAuthenticated = false
         activeKind = nil
         userEmail = nil
         userName = nil
     }
 
-    private func oauthAccessToken() async throws -> String {
+    private func oauthAccessToken(forceRefresh: Bool) async throws -> String {
         guard var tokens = Self.readTokens(from: store) else {
             throw AuthError.signedOut
         }
-        if tokens.expiresAt <= clock.now().addingTimeInterval(60) {
+        let stale = tokens.expiresAt <= clock.now().addingTimeInterval(60)
+        if forceRefresh || stale {
             guard let refreshToken = tokens.refreshToken, !refreshToken.isEmpty else {
                 clearOAuthSession()
                 throw AuthError.signedOut
@@ -138,8 +164,18 @@ final class AuthService: ObservableObject {
         try store.set(Keys.oauthTokens, value: JSONEncoder().encode(tokens))
     }
 
+    private func persistUserInfo(_ info: UserInfo) throws {
+        try store.set(Keys.userInfo, value: JSONEncoder().encode(info))
+    }
+
+    private func applyUserInfo(_ info: UserInfo) {
+        userEmail = info.email
+        userName = info.name
+    }
+
     private func clearOAuthSession() {
         try? store.delete(Keys.oauthTokens)
+        try? store.delete(Keys.userInfo)
         if activeKind == .oauth {
             try? store.delete(Keys.activeKind)
             activeKind = nil
@@ -159,5 +195,10 @@ final class AuthService: ObservableObject {
     private static func readTokens(from store: any SecretStore) -> TokenSet? {
         guard let data = try? store.get(Keys.oauthTokens) else { return nil }
         return try? JSONDecoder().decode(TokenSet.self, from: data)
+    }
+
+    private static func readUserInfo(from store: any SecretStore) -> UserInfo? {
+        guard let data = try? store.get(Keys.userInfo) else { return nil }
+        return try? JSONDecoder().decode(UserInfo.self, from: data)
     }
 }

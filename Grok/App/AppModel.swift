@@ -23,6 +23,10 @@ final class AppModel: ObservableObject {
     @Published var deviceUserCode: String?
     @Published var deviceVerificationURL: URL?
     @Published var errorMessage: String?
+    @Published var showsAPIKeyCTA = false
+    @Published var persistenceError: String?
+
+    var loopbackCodeTimeout: TimeInterval = 300
 
     private let oauth: OAuthClient
     private let openURL: @Sendable (URL) -> Void
@@ -36,7 +40,8 @@ final class AppModel: ObservableObject {
     convenience init(
         auth: AuthService,
         oauth: OAuthClient,
-        openURL: @escaping @Sendable (URL) -> Void
+        openURL: @escaping @Sendable (URL) -> Void,
+        http: any HTTPPerforming = URLSessionHTTP()
     ) {
         self.init(
             auth: auth,
@@ -47,7 +52,7 @@ final class AppModel: ObservableObject {
                 root: FileManager.default.temporaryDirectory
                     .appendingPathComponent("GrokAppModel-\(UUID().uuidString)", isDirectory: true)
             ),
-            http: URLSessionHTTP(),
+            http: http,
             catalogDirectory: FileManager.default.temporaryDirectory
                 .appendingPathComponent("GrokCatalog-\(UUID().uuidString)", isDirectory: true)
         )
@@ -88,6 +93,10 @@ final class AppModel: ObservableObject {
         }
         if auth.isAuthenticated {
             refreshCatalog()
+            let authService = auth
+            Task { @MainActor in
+                await authService.refreshProfile()
+            }
         }
     }
 
@@ -103,7 +112,8 @@ final class AppModel: ObservableObject {
                 try await validateAPIKey(key, http: http)
             }
         )
-        return AppModel(
+        let (container, persistenceError) = loadLiveContainer()
+        let model = AppModel(
             auth: auth,
             oauth: oauth,
             openURL: { url in
@@ -111,11 +121,13 @@ final class AppModel: ObservableObject {
                     NSWorkspace.shared.open(url)
                 }
             },
-            container: makeOnDiskContainer(),
+            container: container,
             attachments: AttachmentStore(),
             http: http,
             catalogDirectory: ModelCatalogCache.applicationSupportDirectory
         )
+        model.persistenceError = persistenceError
+        return model
     }
 
     func createChat() {
@@ -123,7 +135,7 @@ final class AppModel: ObservableObject {
             let conversation = try store.create()
             selectedConversationID = conversation.id
         } catch {
-            errorMessage = "Could not create a chat."
+            presentMessage("Could not create a chat.")
         }
     }
 
@@ -148,7 +160,7 @@ final class AppModel: ObservableObject {
 
     func authenticateTapped() {
         guard !isWaitingForSignIn else { return }
-        errorMessage = nil
+        clearPresentedError()
         isWaitingForSignIn = true
         loginGeneration += 1
         let generation = loginGeneration
@@ -161,19 +173,33 @@ final class AppModel: ObservableObject {
         showingDeviceCodeSheet = false
         deviceUserCode = nil
         deviceVerificationURL = nil
-        errorMessage = nil
+        clearPresentedError()
         // Keep `loginTask` and `isWaitingForSignIn` until this generation's
         // `performAuthentication` finishes so a retry cannot overlap it.
     }
 
     func submitAPIKey(_ key: String) async throws {
-        errorMessage = nil
+        clearPresentedError()
+        chatSession.dismissBanner()
         try await auth.signInWithAPIKey(key)
         refreshCatalog()
     }
 
     func signOut() async {
+        cancelAuthenticate()
+        chatSession.stop()
+        loginGeneration += 1
+        loginTask = nil
+        isWaitingForSignIn = false
+        showingDeviceCodeSheet = false
+        deviceUserCode = nil
+        deviceVerificationURL = nil
         await auth.signOut()
+    }
+
+    func dismissPresentedError() {
+        clearPresentedError()
+        chatSession.dismissBanner()
     }
 
     func openDeviceVerificationURL() {
@@ -194,15 +220,15 @@ final class AppModel: ObservableObject {
             showingDeviceCodeSheet = false
             deviceUserCode = nil
             deviceVerificationURL = nil
-            errorMessage = nil
+            clearPresentedError()
             refreshCatalog()
         } catch is CancellationError {
             if isCurrentLogin(generation) {
-                errorMessage = nil
+                clearPresentedError()
             }
         } catch AuthError.cancelled {
             if isCurrentLogin(generation) {
-                errorMessage = nil
+                clearPresentedError()
             }
         } catch {
             if isCurrentLogin(generation) {
@@ -239,7 +265,8 @@ final class AppModel: ObservableObject {
         } catch {
             try Task.checkCancellation()
             guard isCurrentLogin(generation) else { throw CancellationError() }
-            if isLoopbackBindFailure(error) {
+            if isLoopbackBindFailure(error) || isLoopbackWaitTimeout(error) {
+                loopbackServer?.cancel()
                 return try await tokensFromDeviceCode(
                     generation: generation,
                     scopes: scopes,
@@ -295,6 +322,7 @@ final class AppModel: ObservableObject {
 
     private func makeBrowserLogin(server: LoopbackServer, scopes: String) -> BrowserOAuthLogin {
         let stateBox = StringBox()
+        let timeout = loopbackCodeTimeout
         return BrowserOAuthLogin(
             makePKCE: {
                 PKCE.generate(entropy: randomBytes(48))
@@ -308,7 +336,7 @@ final class AppModel: ObservableObject {
             startLoopback: {
                 let uri = try server.start()
                 return (uri, {
-                    try await server.waitForCode(expectedState: stateBox.value)
+                    try await server.waitForCode(expectedState: stateBox.value, timeout: timeout)
                 })
             },
             openURL: openURL,
@@ -321,25 +349,35 @@ final class AppModel: ObservableObject {
         if let authError = error as? AuthError {
             switch authError {
             case .cancelled:
-                errorMessage = nil
+                clearPresentedError()
             case .timedOut:
-                errorMessage = "Sign-in timed out."
+                presentMessage("Sign-in timed out.")
             case .invalidAPIKey:
-                errorMessage = "That API key was rejected."
+                presentMessage("That API key was rejected.")
             case .stateMismatch, .missingCode:
-                errorMessage = "Sign-in could not be verified. Try again."
+                presentMessage("Sign-in could not be verified. Try again.")
             case .tokenExchange:
-                errorMessage = "Could not complete sign-in."
+                presentMessage("Could not complete sign-in.")
             case .transport:
-                errorMessage = "Network error during sign-in."
+                presentMessage("Network error during sign-in.")
             case .signedOut:
-                errorMessage = "Signed out."
+                presentMessage("Signed out.")
             case .notEntitled:
-                errorMessage = "Sign-in worked, but this account cannot use the API this way. Use an API key from console.x.ai."
+                presentMessage(AuthError.notEntitledMessage, apiKeyCTA: true)
             }
         } else {
-            errorMessage = "Sign-in failed."
+            presentMessage("Sign-in failed.")
         }
+    }
+
+    private func presentMessage(_ message: String, apiKeyCTA: Bool = false) {
+        errorMessage = message
+        showsAPIKeyCTA = apiKeyCTA
+    }
+
+    private func clearPresentedError() {
+        errorMessage = nil
+        showsAPIKeyCTA = false
     }
 }
 
@@ -373,6 +411,11 @@ private func validateAPIKey(_ key: String, http: any HTTPPerforming) async throw
 private func isLoopbackBindFailure(_ error: Error) -> Bool {
     guard case AuthError.transport(let message) = error else { return false }
     return message.localizedCaseInsensitiveContains("loopback")
+}
+
+private func isLoopbackWaitTimeout(_ error: Error) -> Bool {
+    if case AuthError.timedOut = error { return true }
+    return false
 }
 
 private func isScopeFailure(_ error: Error) -> Bool {
@@ -433,21 +476,24 @@ extension AppModel {
         }
     }
 
-    fileprivate static func makeOnDiskContainer() -> ModelContainer {
+    fileprivate static func makeOnDiskContainer() throws -> ModelContainer {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Grok", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
-            fatalError("Could not create Application Support/Grok: \(error)")
-        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("Grok.store")
         let schema = Schema([Conversation.self, Message.self, Attachment.self])
         let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        return try ModelContainer(for: schema, configurations: configuration)
+    }
+
+    fileprivate static func loadLiveContainer() -> (ModelContainer, String?) {
         do {
-            return try ModelContainer(for: schema, configurations: configuration)
+            return (try makeOnDiskContainer(), nil)
         } catch {
-            fatalError("Unable to open Application Support/Grok/Grok.store: \(error)")
+            return (
+                makeInMemoryContainer(),
+                "Could not open Application Support/Grok. Chats in this session may not persist."
+            )
         }
     }
 }

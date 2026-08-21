@@ -120,5 +120,140 @@ struct AuthServiceTests {
         await service.signOut()
         #expect(service.isAuthenticated == false)
         #expect(try store.get("apiKey") == nil)
+        #expect(try store.get("oauth.userinfo") == nil)
+    }
+
+    @MainActor
+    @Test func forceRefreshRefreshesUnexpiredToken() async throws {
+        let store = MemorySecretStore()
+        let http = MockHTTP()
+        var refreshCount = 0
+        http.onRequest = { req in
+            if req.url == OAuthConfig.tokenEndpoint {
+                refreshCount += 1
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"access_token":"new","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let tokens = TokenSet(
+            accessToken: "old",
+            refreshToken: "r1",
+            expiresAt: now.addingTimeInterval(3600),
+            tokenType: "Bearer",
+            scopes: nil
+        )
+        try store.set("oauth.tokens", value: JSONEncoder().encode(tokens))
+        try store.set("activeKind", value: Data("oauth".utf8))
+        let service = AuthService(
+            store: store,
+            oauth: OAuthClient(http: http, clock: FixedClock(date: now)),
+            clock: FixedClock(date: now),
+            modelsValidator: { _ in }
+        )
+        #expect(try await service.accessToken() == "old")
+        #expect(refreshCount == 0)
+        #expect(try await service.accessToken(forceRefresh: true) == "new")
+        #expect(refreshCount == 1)
+    }
+
+    @MainActor
+    @Test func credentialKindSwitchDeletesTheOtherSecret() async throws {
+        let store = MemorySecretStore()
+        let http = MockHTTP()
+        http.onRequest = { req in
+            if req.url == OAuthConfig.userInfoEndpoint {
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"email":"ada@example.com","name":"Ada"}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let service = AuthService(
+            store: store,
+            oauth: OAuthClient(http: http, clock: FixedClock(date: now)),
+            clock: FixedClock(date: now),
+            modelsValidator: { _ in }
+        )
+        try await service.signInWithAPIKey("xai-first")
+        #expect(try store.get("apiKey") != nil)
+
+        let tokens = TokenSet(
+            accessToken: "access",
+            refreshToken: "refresh",
+            expiresAt: now.addingTimeInterval(3600),
+            tokenType: "Bearer",
+            scopes: nil
+        )
+        try await service.completeOAuth(tokens: tokens)
+        #expect(service.activeKind == .oauth)
+        #expect(try store.get("apiKey") == nil)
+        #expect(try store.get("oauth.tokens") != nil)
+        #expect(service.userEmail == "ada@example.com")
+        #expect(try store.get("oauth.userinfo") != nil)
+
+        try await service.signInWithAPIKey("xai-second")
+        #expect(service.activeKind == .apiKey)
+        #expect(try store.get("apiKey") != nil)
+        #expect(try store.get("oauth.tokens") == nil)
+        #expect(try store.get("oauth.userinfo") == nil)
+        #expect(service.userEmail == nil)
+        #expect(service.userName == nil)
+    }
+
+    @MainActor
+    @Test func oauthUserInfoSurvivesRelaunch() async throws {
+        let store = MemorySecretStore()
+        let http = MockHTTP()
+        http.onRequest = { req in
+            if req.url == OAuthConfig.userInfoEndpoint {
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"email":"ada@example.com","name":"Ada"}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let service = AuthService(
+            store: store,
+            oauth: OAuthClient(http: http, clock: FixedClock(date: now)),
+            clock: FixedClock(date: now),
+            modelsValidator: { _ in }
+        )
+        try await service.completeOAuth(
+            tokens: TokenSet(
+                accessToken: "access",
+                refreshToken: "refresh",
+                expiresAt: now.addingTimeInterval(3600),
+                tokenType: "Bearer",
+                scopes: nil
+            )
+        )
+        #expect(service.userEmail == "ada@example.com")
+        #expect(service.userName == "Ada")
+
+        let relaunched = AuthService(
+            store: store,
+            oauth: OAuthClient(http: MockHTTP(), clock: FixedClock(date: now)),
+            clock: FixedClock(date: now),
+            modelsValidator: { _ in }
+        )
+        #expect(relaunched.isAuthenticated)
+        #expect(relaunched.activeKind == .oauth)
+        #expect(relaunched.userEmail == "ada@example.com")
+        #expect(relaunched.userName == "Ada")
+
+        await relaunched.refreshProfile()
+        #expect(relaunched.userEmail == "ada@example.com")
+        #expect(relaunched.userName == "Ada")
     }
 }

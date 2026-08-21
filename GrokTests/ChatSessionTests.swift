@@ -92,7 +92,9 @@ struct ChatSessionTests {
         )
         #expect(assistant.role == .assistant)
         #expect(assistant.status == .error)
-        #expect(assistant.errorMessage?.localizedCaseInsensitiveContains("API key") == true)
+        #expect(assistant.errorMessage == AuthError.notEntitledMessage)
+        #expect(env.session.errorMessage == AuthError.notEntitledMessage)
+        #expect(env.session.showsAPIKeyCTA)
         #expect(env.auth.isAuthenticated)
         #expect(env.auth.activeKind == .apiKey)
     }
@@ -126,10 +128,25 @@ struct ChatSessionTests {
             .statusError(HTTPStatusError(status: 401, headers: [:], body: Data())),
             .chunks([sseDeltas(["ok"])]),
         ]
+        var refreshCount = 0
+        env.http.onRequest = { req in
+            if req.url == OAuthConfig.tokenEndpoint {
+                refreshCount += 1
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"access_token":"new-access","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
 
         await env.session.send(conversation: env.conversation, text: "retry me", attachmentIDs: [])
 
+        #expect(refreshCount == 1)
         #expect(env.http.streamCalls.count == 2)
+        #expect(env.http.streamCalls[0].headers["Authorization"] == "Bearer oauth-access")
+        #expect(env.http.streamCalls[1].headers["Authorization"] == "Bearer new-access")
         let assistant = try #require(
             env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.last
         )
@@ -137,6 +154,35 @@ struct ChatSessionTests {
         #expect(assistant.text == "ok")
         #expect(env.auth.isAuthenticated)
         #expect(env.session.isStreaming == false)
+    }
+
+    @Test func unauthorizedAfterForcedRefreshSignsOut() async throws {
+        let env = try Env.oauthUnexpired()
+        defer { env.cleanup() }
+        env.http.streamBehaviors = [
+            .statusError(HTTPStatusError(status: 401, headers: [:], body: Data())),
+            .statusError(HTTPStatusError(status: 401, headers: [:], body: Data())),
+        ]
+        env.http.onRequest = { req in
+            if req.url == OAuthConfig.tokenEndpoint {
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"access_token":"new-access","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
+
+        await env.session.send(conversation: env.conversation, text: "retry me", attachmentIDs: [])
+
+        #expect(env.http.streamCalls.count == 2)
+        #expect(env.http.streamCalls[1].headers["Authorization"] == "Bearer new-access")
+        #expect(env.auth.isAuthenticated == false)
+        let assistant = try #require(
+            env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.last
+        )
+        #expect(assistant.status == .error)
     }
 
     @Test func searchDisabledOmitsToolsKey() async throws {
@@ -262,10 +308,55 @@ struct ChatSessionTests {
         #expect(messages[0].role == .user)
         #expect(messages[1].role == .assistant)
         #expect(messages[1].status == .error)
-        #expect(messages[1].errorMessage?.localizedCaseInsensitiveContains("API key") == true)
+        #expect(messages[1].errorMessage == AuthError.notEntitledMessage)
+        #expect(env.session.errorMessage == AuthError.notEntitledMessage)
+        #expect(env.session.showsAPIKeyCTA)
         #expect(messages[1].generatedImages.isEmpty)
         #expect(env.auth.isAuthenticated)
         #expect(env.session.isStreaming == false)
+    }
+
+    @Test func imagineUnauthorizedForceRefreshesUnexpiredToken() async throws {
+        let env = try Env.oauthUnexpired()
+        defer { env.cleanup() }
+        let png = oneByOnePNG
+        let b64 = png.base64EncodedString()
+        var imageCalls = 0
+        var refreshCount = 0
+        env.http.onRequest = { req in
+            if req.url == OAuthConfig.tokenEndpoint {
+                refreshCount += 1
+                return HTTPResponse(
+                    status: 200,
+                    headers: [:],
+                    body: Data(#"{"access_token":"new-access","refresh_token":"r2","expires_in":3600,"token_type":"Bearer"}"#.utf8)
+                )
+            }
+            if req.url.absoluteString.hasSuffix("/images/generations") {
+                imageCalls += 1
+                if imageCalls == 1 {
+                    return HTTPResponse(status: 401, headers: [:], body: Data())
+                }
+                let body = Data(#"{ "data": [ { "b64_json": "\#(b64)" } ] }"#.utf8)
+                return HTTPResponse(status: 200, headers: [:], body: body)
+            }
+            return HTTPResponse(status: 500, headers: [:], body: Data())
+        }
+
+        await env.session.imagine(
+            conversation: env.conversation,
+            prompt: "a cat",
+            options: ImagineOptions.default
+        )
+
+        #expect(refreshCount == 1)
+        #expect(imageCalls == 2)
+        let assistant = try #require(
+            env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.last
+        )
+        #expect(assistant.status == .complete)
+        #expect(assistant.generatedImages.count == 1)
+        #expect(env.auth.isAuthenticated)
     }
 
     @Test func retryAfterImagineErrorCallsImagesGenerationsNotResponses() async throws {

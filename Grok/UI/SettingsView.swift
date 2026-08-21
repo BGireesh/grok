@@ -37,13 +37,16 @@ struct SettingsView: View {
     @State private var showingAPIKeySheet = false
 
     var body: some View {
-        Form {
-            accountSection
-            credentialSection
-            defaultsSection
-            appearanceSection
+        VStack(spacing: 0) {
+            AppErrorBanner()
+            Form {
+                accountSection
+                credentialSection
+                defaultsSection
+                appearanceSection
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
         .frame(minWidth: 440, minHeight: 420)
         .onAppear {
             model.refreshCatalog()

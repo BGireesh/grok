@@ -21,6 +21,9 @@ struct MainSplitView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 640)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AppErrorBanner()
+        }
         .onAppear(perform: ensureSelection)
         .onChange(of: conversations.map(\.id)) { _, _ in
             ensureSelection()

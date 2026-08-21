@@ -109,6 +109,51 @@ struct APIKeyEntrySheet: View {
     }
 }
 
+struct AppErrorBanner: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showingAPIKeySheet = false
+
+    private var message: String? {
+        if let message = model.errorMessage, !message.isEmpty { return message }
+        if let message = model.chatSession.errorMessage, !message.isEmpty { return message }
+        return nil
+    }
+
+    private var showsAPIKeyCTA: Bool {
+        model.showsAPIKeyCTA || model.chatSession.showsAPIKeyCTA
+    }
+
+    var body: some View {
+        if let message {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(message)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack {
+                    if showsAPIKeyCTA {
+                        Button("Use API key") {
+                            showingAPIKeySheet = true
+                        }
+                    }
+                    Button("Dismiss") {
+                        model.dismissPresentedError()
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .sheet(isPresented: $showingAPIKeySheet) {
+                APIKeyEntrySheet(title: "Paste API key", isPresented: $showingAPIKeySheet)
+                    .environmentObject(model)
+            }
+        }
+    }
+}
+
 struct DeviceCodeSignInSheet: View {
     @EnvironmentObject private var model: AppModel
 
