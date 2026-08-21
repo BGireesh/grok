@@ -118,4 +118,29 @@ final class ConversationStore {
     func save() throws {
         try context.save()
     }
+
+    func attachments(ids: [UUID]) throws -> [Attachment] {
+        var result: [Attachment] = []
+        for id in ids {
+            let target = id
+            var descriptor = FetchDescriptor<Attachment>(
+                predicate: #Predicate { $0.id == target }
+            )
+            descriptor.fetchLimit = 1
+            if let row = try context.fetch(descriptor).first {
+                result.append(row)
+            }
+        }
+        return result
+    }
+
+    func insertAttachment(_ attachment: Attachment) throws {
+        context.insert(attachment)
+        try context.save()
+    }
+
+    func deleteAttachment(_ attachment: Attachment) throws {
+        context.delete(attachment)
+        try context.save()
+    }
 }

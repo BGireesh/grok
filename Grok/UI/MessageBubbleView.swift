@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MessageBubbleView: View {
     let message: Message
+    var attachmentsRoot: URL
     var isStreaming: Bool
     var showCursor: Bool
     var onRetry: (() -> Void)?
@@ -64,6 +66,8 @@ struct MessageBubbleView: View {
 
             assistantText
 
+            generatedImageGrid
+
             citationPills
 
             if message.status == .error {
@@ -104,16 +108,88 @@ struct MessageBubbleView: View {
     @ViewBuilder
     private var attachmentChips: some View {
         if !message.attachments.isEmpty {
-            HStack {
+            HStack(alignment: .top, spacing: 6) {
                 ForEach(message.attachments, id: \.id) { attachment in
-                    Text(attachment.filename)
-                        .font(.caption)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    if attachment.kind == .image, let image = nsImage(for: attachment) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 160, maxHeight: 120)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .onTapGesture { open(attachment) }
+                            .contextMenu { attachmentMenu(attachment) }
+                    } else {
+                        Text(attachment.filename)
+                            .font(.caption)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var generatedImageGrid: some View {
+        let images = message.generatedImages
+        if !images.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 8)], spacing: 8) {
+                ForEach(images, id: \.id) { attachment in
+                    generatedImageCell(attachment)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func generatedImageCell(_ attachment: Attachment) -> some View {
+        if let image = nsImage(for: attachment) {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxHeight: 280)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onTapGesture { open(attachment) }
+                .contextMenu { attachmentMenu(attachment) }
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentMenu(_ attachment: Attachment) -> some View {
+        Button("Save…") { save(attachment) }
+        Button("Reveal in Finder") { reveal(attachment) }
+    }
+
+    private func fileURL(for attachment: Attachment) -> URL {
+        attachmentsRoot.appendingPathComponent(attachment.relativePath)
+    }
+
+    private func nsImage(for attachment: Attachment) -> NSImage? {
+        NSImage(contentsOf: fileURL(for: attachment))
+    }
+
+    private func open(_ attachment: Attachment) {
+        NSWorkspace.shared.open(fileURL(for: attachment))
+    }
+
+    private func reveal(_ attachment: Attachment) {
+        NSWorkspace.shared.activateFileViewerSelecting([fileURL(for: attachment)])
+    }
+
+    private func save(_ attachment: Attachment) {
+        let source = fileURL(for: attachment)
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = attachment.filename
+        if let type = UTType(filenameExtension: (attachment.filename as NSString).pathExtension) {
+            panel.allowedContentTypes = [type]
+        }
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try? FileManager.default.removeItem(at: destination)
+        }
+        try? FileManager.default.copyItem(at: source, to: destination)
     }
 
     @ViewBuilder

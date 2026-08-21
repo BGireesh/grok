@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UniformTypeIdentifiers
 
 @MainActor
 final class ChatSession: ObservableObject {
@@ -27,6 +28,37 @@ final class ChatSession: ObservableObject {
         self.tools = tools
     }
 
+    func imagine(conversation: Conversation, prompt: String, options: ImagineOptions) async {
+        guard !isStreaming else { return }
+        isStreaming = true
+        activityChip = nil
+        defer { finishStreaming() }
+
+        do {
+            try titleIfFirstUser(conversation, text: prompt)
+            _ = try store.appendMessage(
+                to: conversation,
+                role: .user,
+                text: prompt,
+                status: .complete
+            )
+            let assistant = try store.appendMessage(
+                to: conversation,
+                role: .assistant,
+                text: "Generating image…",
+                status: .streaming
+            )
+            await runImagine(
+                conversation: conversation,
+                assistant: assistant,
+                prompt: prompt,
+                options: options
+            )
+        } catch {
+            // Persist failed before a turn could start.
+        }
+    }
+
     func send(conversation: Conversation, text: String, attachmentIDs: [UUID]) async {
         guard !isStreaming else { return }
         isStreaming = true
@@ -35,13 +67,13 @@ final class ChatSession: ObservableObject {
 
         do {
             try titleIfFirstUser(conversation, text: text)
-            _ = try store.appendMessage(
+            let user = try store.appendMessage(
                 to: conversation,
                 role: .user,
                 text: text,
                 status: .complete
             )
-            _ = attachmentIDs
+            try bindAttachments(attachmentIDs, to: user)
             let assistant = try store.appendMessage(
                 to: conversation,
                 role: .assistant,
@@ -84,6 +116,128 @@ final class ChatSession: ObservableObject {
         inFlight = task
         await task.value
         inFlight = nil
+    }
+
+    private func runImagine(
+        conversation: Conversation,
+        assistant: Message,
+        prompt: String,
+        options: ImagineOptions
+    ) async {
+        let task = Task { @MainActor in
+            await self.performImagine(
+                conversation: conversation,
+                assistant: assistant,
+                prompt: prompt,
+                options: options
+            )
+        }
+        inFlight = task
+        await task.value
+        inFlight = nil
+    }
+
+    private func performImagine(
+        conversation: Conversation,
+        assistant: Message,
+        prompt: String,
+        options: ImagineOptions
+    ) async {
+        do {
+            try Task.checkCancellation()
+            let n = min(4, max(1, options.count))
+            let aspect = ImagineOptions.aspectRatios.contains(options.aspectRatio)
+                ? options.aspectRatio
+                : "1:1"
+            let trimmedModel = options.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let modelID = trimmedModel.isEmpty ? ModelCatalog.fallbackImagine : trimmedModel
+            let body = try ImageBody.encode(
+                model: modelID,
+                prompt: prompt,
+                n: n,
+                aspectRatio: aspect
+            )
+
+            var bearer = try await auth.accessToken()
+            let response: Data
+            do {
+                response = try await client.generateImages(bearer: bearer, body: body)
+            } catch XAIError.unauthorized {
+                try Task.checkCancellation()
+                bearer = try await auth.accessToken()
+                response = try await client.generateImages(bearer: bearer, body: body)
+            }
+
+            try Task.checkCancellation()
+            let refs = try ImageBody.parse(response)
+            var wroteAny = false
+            for (index, ref) in refs.enumerated() {
+                try Task.checkCancellation()
+                let data: Data
+                if let b64 = ref.b64JSON, let decoded = Data(base64Encoded: b64) {
+                    data = decoded
+                } else if let urlString = ref.url, let url = URL(string: urlString) {
+                    data = try await client.download(url)
+                } else {
+                    continue
+                }
+                let id = UUID()
+                let filename = "imagine-\(index + 1).png"
+                let relative = try attachments.write(
+                    conversationID: conversation.id,
+                    id: id,
+                    filename: filename,
+                    data: data
+                )
+                let row = Attachment(
+                    id: id,
+                    filename: filename,
+                    uti: UTType.png.identifier,
+                    byteSize: data.count,
+                    relativePath: relative,
+                    kindRaw: AttachmentKind.image.rawValue
+                )
+                assistant.generatedImages.append(row)
+                wroteAny = true
+            }
+            if wroteAny {
+                persist(assistant, conversation: conversation, status: .complete, errorMessage: nil)
+            } else {
+                persist(
+                    assistant,
+                    conversation: conversation,
+                    status: .error,
+                    errorMessage: "No images were generated."
+                )
+            }
+        } catch is CancellationError {
+            persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+        } catch let error as XAIError {
+            if case .unauthorized = error, auth.activeKind == .oauth {
+                await auth.signOut()
+            }
+            persist(assistant, conversation: conversation, status: .error, errorMessage: mapError(error))
+        } catch {
+            if Task.isCancelled {
+                persist(assistant, conversation: conversation, status: .cancelled, errorMessage: nil)
+            } else {
+                persist(
+                    assistant,
+                    conversation: conversation,
+                    status: .error,
+                    errorMessage: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func bindAttachments(_ ids: [UUID], to message: Message) throws {
+        guard !ids.isEmpty else { return }
+        let rows = try store.attachments(ids: ids)
+        for row in rows {
+            message.attachments.append(row)
+        }
+        try store.save()
     }
 
     private func performTurn(conversation: Conversation, assistant: Message) async {
@@ -234,7 +388,7 @@ final class ChatSession: ObservableObject {
                     text: message.text,
                     status: message.status,
                     imageDataURLs: imageDataURLs(for: message),
-                    extraTextParts: [],
+                    extraTextParts: extraTextParts(for: message),
                     encryptedReasoning: message.encryptedReasoning
                 )
             }
@@ -245,7 +399,36 @@ final class ChatSession: ObservableObject {
             guard attachment.kind == .image else { return nil }
             let url = attachments.root.appendingPathComponent(attachment.relativePath)
             guard let data = try? Data(contentsOf: url) else { return nil }
-            return "data:image/png;base64,\(data.base64EncodedString())"
+            let mime = AttachmentPrep.mimeType(uti: attachment.uti, filename: attachment.filename)
+            return "data:\(mime);base64,\(data.base64EncodedString())"
+        }
+    }
+
+    private func extraTextParts(for message: Message) -> [String] {
+        message.attachments.compactMap { attachment in
+            switch attachment.kind {
+            case .text:
+                let url = attachments.root.appendingPathComponent(attachment.relativePath)
+                let contents: String
+                if let data = try? Data(contentsOf: url) {
+                    contents = String(data: data, encoding: .utf8)
+                        ?? String(data: data, encoding: .isoLatin1)
+                        ?? ""
+                } else {
+                    contents = ""
+                }
+                return "FILE: \(attachment.filename)\n\(contents)"
+            case .pdf:
+                let url = attachments.root.appendingPathComponent(attachment.relativePath)
+                if let data = try? Data(contentsOf: url),
+                   let extracted = AttachmentPrep.extractPDFText(from: data)
+                {
+                    return extracted
+                }
+                return "Attached file: \(attachment.filename) (could not extract text)"
+            case .image, .other:
+                return nil
+            }
         }
     }
 

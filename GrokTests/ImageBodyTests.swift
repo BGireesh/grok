@@ -31,4 +31,24 @@ struct ImageBodyTests {
         #expect(dict["n"] as? Int == 4)
         #expect(dict["aspect_ratio"] as? String == "1:1")
     }
+
+    @Test func parseReadsB64JSONArray() throws {
+        let payload = Data([0x89, 0x50, 0x4E, 0x47])
+        let b64 = payload.base64EncodedString()
+        let data = Data(#"{ "data": [ { "b64_json": "\#(b64)" } ] }"#.utf8)
+        let images = try ImageBody.parse(data)
+        #expect(images.count == 1)
+        let first = try #require(images.first)
+        #expect(first.b64JSON == b64)
+        #expect(first.url == nil)
+    }
+
+    @Test func parseReadsURLWhenB64Missing() throws {
+        let data = Data(#"{ "data": [ { "url": "https://example.com/a.png" } ] }"#.utf8)
+        let images = try ImageBody.parse(data)
+        #expect(images.count == 1)
+        let first = try #require(images.first)
+        #expect(first.b64JSON == nil)
+        #expect(first.url == "https://example.com/a.png")
+    }
 }

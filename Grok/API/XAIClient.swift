@@ -76,6 +76,19 @@ struct XAIClient: Sendable {
         return response.body
     }
 
+    func download(_ url: URL) async throws -> Data {
+        let response = try await perform(
+            HTTPRequest(
+                method: "GET",
+                url: url,
+                headers: ["Accept": "*/*"],
+                body: nil
+            )
+        )
+        try throwIfNeeded(response)
+        return response.body
+    }
+
     private func perform(_ request: HTTPRequest) async throws -> HTTPResponse {
         do {
             return try await http.perform(request)

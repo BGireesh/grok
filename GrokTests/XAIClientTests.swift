@@ -130,6 +130,19 @@ struct XAIClientTests {
             _ = try await XAIClient(http: http).generateImages(bearer: "tok", body: Data())
         }
     }
+
+    @Test func downloadGetsImageBytes() async throws {
+        let http = APIMockHTTP()
+        let payload = Data([0x89, 0x50, 0x4E, 0x47])
+        http.performResult = HTTPResponse(status: 200, headers: [:], body: payload)
+        let url = URL(string: "https://example.com/a.png")!
+        let data = try await XAIClient(http: http).download(url)
+        #expect(data == payload)
+        let req = try #require(http.lastRequest)
+        #expect(req.method == "GET")
+        #expect(req.url == url)
+        #expect(req.body == nil)
+    }
 }
 
 private final class APIMockHTTP: HTTPPerforming, @unchecked Sendable {

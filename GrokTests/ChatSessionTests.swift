@@ -177,6 +177,148 @@ struct ChatSessionTests {
         let input = try #require(obj["input"] as? [Any])
         #expect(!input.isEmpty)
     }
+
+    @Test func imaginePersistsPromptWritesB64AndCompletes() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        let png = oneByOnePNG
+        let b64 = png.base64EncodedString()
+        var captured: HTTPRequest?
+        env.http.onRequest = { request in
+            captured = request
+            let body = Data(#"{ "data": [ { "b64_json": "\#(b64)" } ] }"#.utf8)
+            return HTTPResponse(status: 200, headers: [:], body: body)
+        }
+
+        await env.session.imagine(
+            conversation: env.conversation,
+            prompt: "a cat",
+            options: ImagineOptions(aspectRatio: "16:9", count: 1, modelID: "grok-imagine-image")
+        )
+
+        let messages = env.conversation.messages.sorted { $0.createdAt < $1.createdAt }
+        #expect(messages.count == 2)
+        #expect(messages[0].role == .user)
+        #expect(messages[0].text == "a cat")
+        #expect(messages[0].status == .complete)
+        #expect(messages[1].role == .assistant)
+        #expect(messages[1].status == .complete)
+        #expect(messages[1].text == "Generating image…")
+        #expect(messages[1].generatedImages.count == 1)
+        let generated = try #require(messages[1].generatedImages.first)
+        #expect(generated.kind == .image)
+        let file = env.files.root.appendingPathComponent(generated.relativePath)
+        #expect(try Data(contentsOf: file) == png)
+        #expect(env.session.isStreaming == false)
+        #expect(env.conversation.title == "a cat")
+
+        let request = try #require(captured)
+        #expect(request.url.absoluteString == "https://api.x.ai/v1/images/generations")
+        let body = try jsonObject(try #require(request.body))
+        #expect(body["model"] as? String == "grok-imagine-image")
+        #expect(body["prompt"] as? String == "a cat")
+        #expect(body["n"] as? Int == 1)
+        #expect(body["aspect_ratio"] as? String == "16:9")
+        #expect(body["response_format"] as? String == "b64_json")
+    }
+
+    @Test func imagineFailureMarksAssistantError() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.onRequest = { _ in
+            HTTPResponse(status: 403, headers: [:], body: Data())
+        }
+
+        await env.session.imagine(
+            conversation: env.conversation,
+            prompt: "a dog",
+            options: ImagineOptions.default
+        )
+
+        let messages = env.conversation.messages.sorted { $0.createdAt < $1.createdAt }
+        #expect(messages.count == 2)
+        #expect(messages[0].role == .user)
+        #expect(messages[1].role == .assistant)
+        #expect(messages[1].status == .error)
+        #expect(messages[1].errorMessage?.localizedCaseInsensitiveContains("API key") == true)
+        #expect(messages[1].generatedImages.isEmpty)
+        #expect(env.auth.isAuthenticated)
+        #expect(env.session.isStreaming == false)
+    }
+
+    @Test func sendAttachesJPEGAsImageDataURLNotPNG() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.streamChunks = [sseDeltas(["ok"])]
+        let bytes = Data("fake-jpeg".utf8)
+        let id = try env.seedAttachment(
+            filename: "shot.jpg",
+            uti: "public.jpeg",
+            kind: .image,
+            data: bytes
+        )
+
+        await env.session.send(conversation: env.conversation, text: "see", attachmentIDs: [id])
+
+        let user = try #require(
+            env.conversation.messages.sorted { $0.createdAt < $1.createdAt }.first
+        )
+        #expect(user.attachments.map(\.id) == [id])
+        #expect(user.attachments.first?.filename == "shot.jpg")
+
+        let obj = try jsonObject(try #require(env.http.streamCalls.first?.body))
+        let input = try #require(obj["input"] as? [[String: Any]])
+        let content = try #require(input[0]["content"] as? [[String: Any]])
+        let image = try #require(content.last)
+        #expect(image["type"] as? String == "input_image")
+        let url = try #require(image["image_url"] as? String)
+        #expect(url.hasPrefix("data:image/jpeg;base64,"))
+        #expect(!url.hasPrefix("data:image/png;base64,"))
+        #expect(url.hasSuffix(bytes.base64EncodedString()))
+    }
+
+    @Test func sendIncludesTextFileAsExtraPart() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.streamChunks = [sseDeltas(["ok"])]
+        let id = try env.seedAttachment(
+            filename: "notes.txt",
+            uti: "public.plain-text",
+            kind: .text,
+            data: Data("hello".utf8)
+        )
+
+        await env.session.send(conversation: env.conversation, text: "read", attachmentIDs: [id])
+
+        let obj = try jsonObject(try #require(env.http.streamCalls.first?.body))
+        let input = try #require(obj["input"] as? [[String: Any]])
+        let content = try #require(input[0]["content"] as? [[String: Any]])
+        #expect(content.contains { part in
+            part["type"] as? String == "input_text" && part["text"] as? String == "FILE: notes.txt\nhello"
+        })
+    }
+
+    @Test func sendPDFWithoutExtractedTextUsesNote() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.streamChunks = [sseDeltas(["ok"])]
+        let id = try env.seedAttachment(
+            filename: "name.pdf",
+            uti: "com.adobe.pdf",
+            kind: .pdf,
+            data: Data("not-a-pdf".utf8)
+        )
+
+        await env.session.send(conversation: env.conversation, text: "see pdf", attachmentIDs: [id])
+
+        let obj = try jsonObject(try #require(env.http.streamCalls.first?.body))
+        let input = try #require(obj["input"] as? [[String: Any]])
+        let content = try #require(input[0]["content"] as? [[String: Any]])
+        #expect(content.contains { part in
+            part["type"] as? String == "input_text"
+                && part["text"] as? String == "Attached file: name.pdf (could not extract text)"
+        })
+    }
 }
 
 @MainActor
@@ -257,7 +399,46 @@ private struct Env {
     func cleanup() {
         try? FileManager.default.removeItem(at: tempRoot)
     }
+
+    func seedAttachment(
+        filename: String,
+        uti: String,
+        kind: AttachmentKind,
+        data: Data
+    ) throws -> UUID {
+        let id = UUID()
+        let relative = try files.write(
+            conversationID: conversation.id,
+            id: id,
+            filename: filename,
+            data: data
+        )
+        let row = Grok.Attachment(
+            id: id,
+            filename: filename,
+            uti: uti,
+            byteSize: data.count,
+            relativePath: relative,
+            kindRaw: kind.rawValue
+        )
+        container.mainContext.insert(row)
+        try container.mainContext.save()
+        return id
+    }
 }
+
+private let oneByOnePNG = Data([
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+    0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+])
+
 
 private func sseDeltas(_ parts: [String], completed: Bool = true) -> Data {
     var text = ""

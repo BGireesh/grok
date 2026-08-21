@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatThreadView: View {
     @Bindable var conversation: Conversation
@@ -9,6 +10,10 @@ struct ChatThreadView: View {
     @State private var draft = ""
     @State private var titleDraft = ""
     @State private var userPinnedToBottom = true
+    @State private var composerMode: ComposerMode = .chat
+    @State private var imagineOptions = ImagineOptions.default
+    @State private var pendingAttachments: [PendingAttachment] = []
+    @State private var attachmentError: String?
 
     private let bottomID = "transcript-bottom"
 
@@ -61,14 +66,9 @@ struct ChatThreadView: View {
             Spacer()
             Text("Ask Grok")
                 .font(.largeTitle.weight(.semibold))
-            ComposerView(
-                text: $draft,
-                isStreaming: chatSession.isStreaming,
-                onSend: send,
-                onStop: { chatSession.stop() }
-            )
-            .frame(maxWidth: 640)
-            .padding(.horizontal, 24)
+            composer
+                .frame(maxWidth: 640)
+                .padding(.horizontal, 24)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,6 +82,7 @@ struct ChatThreadView: View {
                         ForEach(messages, id: \.id) { message in
                             MessageBubbleView(
                                 message: message,
+                                attachmentsRoot: model.attachments.root,
                                 isStreaming: isStreaming(message),
                                 showCursor: showCursor(for: message),
                                 onRetry: retryAction(for: message)
@@ -121,15 +122,25 @@ struct ChatThreadView: View {
                     scrollIfPinned(proxy)
                 }
             }
-            ComposerView(
-                text: $draft,
-                isStreaming: chatSession.isStreaming,
-                onSend: send,
-                onStop: { chatSession.stop() }
-            )
-            .padding(16)
-            .background(.bar)
+            composer
+                .padding(16)
+                .background(.bar)
         }
+    }
+
+    private var composer: some View {
+        ComposerView(
+            text: $draft,
+            mode: $composerMode,
+            imagineOptions: $imagineOptions,
+            pendingAttachments: pendingAttachments,
+            attachmentError: attachmentError,
+            isStreaming: chatSession.isStreaming,
+            onSend: send,
+            onStop: { chatSession.stop() },
+            onAddFiles: importFiles,
+            onRemoveAttachment: removeAttachment
+        )
     }
 
     private func isStreaming(_ message: Message) -> Bool {
@@ -150,12 +161,122 @@ struct ChatThreadView: View {
     }
 
     private func send() {
+        guard !chatSession.isStreaming else { return }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !chatSession.isStreaming else { return }
-        draft = ""
-        userPinnedToBottom = true
-        Task {
-            await chatSession.send(conversation: conversation, text: trimmed, attachmentIDs: [])
+        switch composerMode {
+        case .imagine:
+            guard !trimmed.isEmpty else { return }
+            draft = ""
+            userPinnedToBottom = true
+            let options = imagineOptions
+            Task {
+                await chatSession.imagine(conversation: conversation, prompt: trimmed, options: options)
+            }
+        case .chat:
+            let ids = pendingAttachments.map(\.id)
+            guard !trimmed.isEmpty || !ids.isEmpty else { return }
+            draft = ""
+            pendingAttachments = []
+            attachmentError = nil
+            userPinnedToBottom = true
+            Task {
+                await chatSession.send(conversation: conversation, text: trimmed, attachmentIDs: ids)
+            }
+        }
+    }
+
+    private func importFiles(_ urls: [URL]) {
+        attachmentError = nil
+        for url in urls {
+            do {
+                try importFile(url)
+            } catch {
+                attachmentError = error.localizedDescription
+            }
+        }
+    }
+
+    private func importFile(_ url: URL) throws {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        let values = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey, .typeIdentifierKey])
+        let uti = values?.contentType?.identifier ?? values?.typeIdentifier ?? ""
+        let kind = AttachmentPrep.classify(url: url, uti: uti)
+        let fileSize: Int
+        if let size = values?.fileSize {
+            fileSize = size
+        } else if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let number = attrs[.size] as? NSNumber {
+            fileSize = number.intValue
+        } else {
+            fileSize = 0
+        }
+        if let reason = AttachmentPrep.validate(url: url, kind: kind, fileSize: fileSize) {
+            attachmentError = reason
+            return
+        }
+
+        let id = UUID()
+        let filename = url.lastPathComponent
+        let resolvedUTI = resolvedUTI(url: url, kind: kind, resourceUTI: uti)
+        let relative: String
+        let byteSize: Int
+        if kind == .image {
+            let original = try Data(contentsOf: url)
+            let scaled = AttachmentPrep.downscaleImageData(original)
+            if scaled.count > AttachmentPrep.maxImageBytes {
+                attachmentError = "Image is too large (max 20 MB)."
+                return
+            }
+            relative = try model.attachments.write(
+                conversationID: conversation.id,
+                id: id,
+                filename: filename,
+                data: scaled
+            )
+            byteSize = scaled.count
+        } else {
+            let copied = try model.attachments.copyIn(
+                conversationID: conversation.id,
+                id: id,
+                from: url
+            )
+            relative = copied.relativePath
+            byteSize = copied.byteSize
+        }
+
+        let row = Attachment(
+            id: id,
+            filename: filename,
+            uti: resolvedUTI,
+            byteSize: byteSize,
+            relativePath: relative,
+            kindRaw: kind.rawValue
+        )
+        try model.store.insertAttachment(row)
+        pendingAttachments.append(PendingAttachment(id: id, filename: filename, kind: kind))
+    }
+
+    private func removeAttachment(_ id: UUID) {
+        pendingAttachments.removeAll { $0.id == id }
+        if let row = try? model.store.attachments(ids: [id]).first {
+            let path = model.attachments.root.appendingPathComponent(row.relativePath)
+            try? model.store.deleteAttachment(row)
+            try? FileManager.default.removeItem(at: path)
+        }
+    }
+
+    private func resolvedUTI(url: URL, kind: AttachmentKind, resourceUTI: String) -> String {
+        if !resourceUTI.isEmpty { return resourceUTI }
+        if let type = UTType(filenameExtension: url.pathExtension) {
+            return type.identifier
+        }
+        switch kind {
+        case .image: return UTType.png.identifier
+        case .text: return UTType.plainText.identifier
+        case .pdf: return UTType.pdf.identifier
+        case .other: return UTType.data.identifier
         }
     }
 
