@@ -2,11 +2,18 @@ import AppKit
 import Combine
 import Foundation
 import Security
+import SwiftData
 
 @MainActor
 final class AppModel: ObservableObject {
     let auth: AuthService
+    let container: ModelContainer
+    let store: ConversationStore
+    let attachments: AttachmentStore
+    let client: XAIClient
+    let chatSession: ChatSession
 
+    @Published var selectedConversationID: UUID?
     @Published var isWaitingForSignIn = false
     @Published var showingDeviceCodeSheet = false
     @Published var deviceUserCode: String?
@@ -16,19 +23,57 @@ final class AppModel: ObservableObject {
     private let oauth: OAuthClient
     private let openURL: @Sendable (URL) -> Void
     private var authCancellable: AnyCancellable?
+    private var chatCancellable: AnyCancellable?
     private var loginTask: Task<Void, Never>?
     private var loginGeneration = 0
     private var loopbackServer: LoopbackServer?
 
-    init(
+    convenience init(
         auth: AuthService,
         oauth: OAuthClient,
         openURL: @escaping @Sendable (URL) -> Void
     ) {
+        self.init(
+            auth: auth,
+            oauth: oauth,
+            openURL: openURL,
+            container: Self.makeInMemoryContainer(),
+            attachments: AttachmentStore(
+                root: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("GrokAppModel-\(UUID().uuidString)", isDirectory: true)
+            ),
+            http: URLSessionHTTP()
+        )
+    }
+
+    init(
+        auth: AuthService,
+        oauth: OAuthClient,
+        openURL: @escaping @Sendable (URL) -> Void,
+        container: ModelContainer,
+        attachments: AttachmentStore,
+        http: any HTTPPerforming
+    ) {
         self.auth = auth
         self.oauth = oauth
         self.openURL = openURL
+        self.container = container
+        self.attachments = attachments
+        let store = ConversationStore(container: container)
+        let client = XAIClient(http: http)
+        let chatSession = ChatSession(
+            auth: auth,
+            client: client,
+            store: store,
+            attachments: attachments
+        )
+        self.store = store
+        self.client = client
+        self.chatSession = chatSession
         authCancellable = auth.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        chatCancellable = chatSession.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
@@ -52,8 +97,25 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in
                     NSWorkspace.shared.open(url)
                 }
-            }
+            },
+            container: makeOnDiskContainer(),
+            attachments: AttachmentStore(),
+            http: http
         )
+    }
+
+    func createChat() {
+        let modelID = ModelCatalog.defaultChat(in: [])
+        do {
+            let conversation = try store.create(
+                modelID: modelID,
+                effort: EffortRules.default(for: modelID),
+                searchEnabled: false
+            )
+            selectedConversationID = conversation.id
+        } catch {
+            errorMessage = "Could not create a chat."
+        }
     }
 
     func authenticateTapped() {
@@ -323,4 +385,39 @@ private func randomToken() -> String {
         .replacingOccurrences(of: "+", with: "-")
         .replacingOccurrences(of: "/", with: "_")
         .replacingOccurrences(of: "=", with: "")
+}
+
+extension AppModel {
+    fileprivate static func makeInMemoryContainer() -> ModelContainer {
+        let schema = Schema([Conversation.self, Message.self, Attachment.self])
+        let configuration = ModelConfiguration(
+            UUID().uuidString,
+            schema: schema,
+            isStoredInMemoryOnly: true,
+            cloudKitDatabase: .none
+        )
+        do {
+            return try ModelContainer(for: schema, configurations: configuration)
+        } catch {
+            fatalError("In-memory Grok store failed: \(error)")
+        }
+    }
+
+    fileprivate static func makeOnDiskContainer() -> ModelContainer {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Grok", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            fatalError("Could not create Application Support/Grok: \(error)")
+        }
+        let url = directory.appendingPathComponent("Grok.store")
+        let schema = Schema([Conversation.self, Message.self, Attachment.self])
+        let configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        do {
+            return try ModelContainer(for: schema, configurations: configuration)
+        } catch {
+            fatalError("Unable to open Application Support/Grok/Grok.store: \(error)")
+        }
+    }
 }

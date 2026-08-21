@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main
@@ -9,6 +10,8 @@ struct GrokApp: App {
             if model.auth.isAuthenticated {
                 MainSplitView()
                     .environmentObject(model)
+                    .environmentObject(model.chatSession)
+                    .modelContainer(model.container)
             } else {
                 AuthGateView()
                     .environmentObject(model)
@@ -23,6 +26,13 @@ struct GrokApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Grok") {}
+            }
+            CommandGroup(replacing: .newItem) {
+                Button("New Chat") {
+                    model.createChat()
+                }
+                .keyboardShortcut("n")
+                .disabled(!model.auth.isAuthenticated)
             }
         }
     }
