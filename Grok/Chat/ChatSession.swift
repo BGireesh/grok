@@ -45,8 +45,9 @@ final class ChatSession: ObservableObject {
             let assistant = try store.appendMessage(
                 to: conversation,
                 role: .assistant,
-                text: "Generating image…",
-                status: .streaming
+                text: ImagineTurn.placeholder,
+                status: .streaming,
+                encryptedReasoning: ImagineTurn.encode(options)
             )
             await runImagine(
                 conversation: conversation,
@@ -97,6 +98,25 @@ final class ChatSession: ObservableObject {
         defer { finishStreaming() }
 
         do {
+            let ordered = conversation.messages.sorted { $0.createdAt < $1.createdAt }
+            if let last = ordered.last, last.status == .error, ImagineTurn.isAssistant(last) {
+                let prompt = ordered.last(where: { $0.role == .user })?.text ?? ""
+                let options = ImagineTurn.decode(last.encryptedReasoning) ?? .default
+                let assistant = try store.appendMessage(
+                    to: conversation,
+                    role: .assistant,
+                    text: ImagineTurn.placeholder,
+                    status: .streaming,
+                    encryptedReasoning: ImagineTurn.encode(options)
+                )
+                await runImagine(
+                    conversation: conversation,
+                    assistant: assistant,
+                    prompt: prompt,
+                    options: options
+                )
+                return
+            }
             let assistant = try store.appendMessage(
                 to: conversation,
                 role: .assistant,
@@ -389,7 +409,7 @@ final class ChatSession: ObservableObject {
                     status: message.status,
                     imageDataURLs: imageDataURLs(for: message),
                     extraTextParts: extraTextParts(for: message),
-                    encryptedReasoning: message.encryptedReasoning
+                    encryptedReasoning: ImagineTurn.isAssistant(message) ? nil : message.encryptedReasoning
                 )
             }
     }

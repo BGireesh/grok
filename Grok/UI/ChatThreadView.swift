@@ -167,6 +167,8 @@ struct ChatThreadView: View {
         case .imagine:
             guard !trimmed.isEmpty else { return }
             draft = ""
+            pendingAttachments = []
+            attachmentError = nil
             userPinnedToBottom = true
             let options = imagineOptions
             Task {

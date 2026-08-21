@@ -246,6 +246,55 @@ struct ChatSessionTests {
         #expect(env.session.isStreaming == false)
     }
 
+    @Test func retryAfterImagineErrorCallsImagesGenerationsNotResponses() async throws {
+        let env = try Env.apiKey()
+        defer { env.cleanup() }
+        env.http.onRequest = { _ in
+            HTTPResponse(status: 403, headers: [:], body: Data())
+        }
+
+        await env.session.imagine(
+            conversation: env.conversation,
+            prompt: "a fox",
+            options: ImagineOptions(aspectRatio: "9:16", count: 2, modelID: "grok-imagine-image")
+        )
+        #expect(env.conversation.messages.count == 2)
+        #expect(env.http.streamCalls.isEmpty)
+
+        let png = oneByOnePNG
+        let b64 = png.base64EncodedString()
+        var captured: HTTPRequest?
+        env.http.onRequest = { request in
+            captured = request
+            let body = Data(#"{ "data": [ { "b64_json": "\#(b64)" } ] }"#.utf8)
+            return HTTPResponse(status: 200, headers: [:], body: body)
+        }
+        env.http.streamChunks = [sseDeltas(["should-not-run"])]
+
+        await env.session.retry(conversation: env.conversation)
+
+        #expect(env.http.streamCalls.isEmpty)
+        let request = try #require(captured)
+        #expect(request.url.absoluteString == "https://api.x.ai/v1/images/generations")
+        let body = try jsonObject(try #require(request.body))
+        #expect(body["prompt"] as? String == "a fox")
+        #expect(body["n"] as? Int == 2)
+        #expect(body["aspect_ratio"] as? String == "9:16")
+        #expect(body["model"] as? String == "grok-imagine-image")
+
+        let messages = env.conversation.messages.sorted { $0.createdAt < $1.createdAt }
+        #expect(messages.count == 3)
+        #expect(messages.filter { $0.role == .user }.count == 1)
+        #expect(messages[1].role == .assistant)
+        #expect(messages[1].status == .error)
+        #expect(messages[1].text == "Generating image…")
+        #expect(messages[2].role == .assistant)
+        #expect(messages[2].status == .complete)
+        #expect(messages[2].text == "Generating image…")
+        #expect(messages[2].generatedImages.count == 1)
+        #expect(env.session.isStreaming == false)
+    }
+
     @Test func sendAttachesJPEGAsImageDataURLNotPNG() async throws {
         let env = try Env.apiKey()
         defer { env.cleanup() }
