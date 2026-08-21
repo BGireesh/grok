@@ -44,7 +44,16 @@ enum MarkdownText {
         return blocks
     }
 
-    static func attributed(_ source: String) -> AttributedString {
+    /// How baked-in runs (headings, bold, inline code) should be drawn so they
+    /// stay in the same family as the surrounding prose.
+    struct Style: Equatable {
+        var size: CGFloat = NSFont.systemFontSize
+        var design: NSFontDescriptor.SystemDesign = .default
+
+        static let `default` = Style()
+    }
+
+    static func attributed(_ source: String, style: Style = .default) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
@@ -55,7 +64,7 @@ enum MarkdownText {
         } catch {
             return AttributedString(source)
         }
-        return applyPresentation(parsed)
+        return applyPresentation(parsed, style: style)
     }
 
     private struct Fence {
@@ -107,7 +116,7 @@ enum MarkdownText {
         return (indent, line[cursor...])
     }
 
-    private static func applyPresentation(_ attributed: AttributedString) -> AttributedString {
+    private static func applyPresentation(_ attributed: AttributedString, style: Style) -> AttributedString {
         var prefixes: [Int: String] = [:]
         var fonts: [(range: NSRange, font: NSFont)] = []
         var seenListItems: Set<Int> = []
@@ -119,12 +128,12 @@ enum MarkdownText {
             if isCode(run) {
                 fonts.append((
                     nsRange,
-                    NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+                    NSFont.monospacedSystemFont(ofSize: style.size - 1.5, weight: .regular)
                 ))
             } else if let level = headerLevel(intent) {
-                fonts.append((nsRange, headingFont(level: level)))
+                fonts.append((nsRange, headingFont(level: level, style: style)))
             } else if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
-                fonts.append((nsRange, NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)))
+                fonts.append((nsRange, resolved(size: style.size, weight: .bold, design: style.design)))
             }
 
             if nsRange.location > 0,
@@ -199,15 +208,60 @@ enum MarkdownText {
         return intent.components.contains { matches($0.kind) }
     }
 
-    private static func headingFont(level: Int) -> NSFont {
-        let size: CGFloat
+    private static func headingFont(level: Int, style: Style) -> NSFont {
+        let scale: CGFloat
         switch level {
-        case 1: size = 26
-        case 2: size = 22
-        case 3: size = 18
-        case 4: size = 16
-        default: size = 14
+        case 1: scale = 1.62
+        case 2: scale = 1.38
+        case 3: scale = 1.16
+        case 4: scale = 1.04
+        default: scale = 0.94
         }
-        return NSFont.boldSystemFont(ofSize: size)
+        return resolved(
+            size: (style.size * scale).rounded(),
+            weight: .semibold,
+            design: style.design
+        )
+    }
+
+    /// Builds a face in the requested family, falling back to the system face if
+    /// the descriptor cannot be resolved.
+    private static func resolved(
+        size: CGFloat,
+        weight: NSFont.Weight,
+        design: NSFontDescriptor.SystemDesign
+    ) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        guard design != .default,
+              let descriptor = base.fontDescriptor.withDesign(design),
+              let font = NSFont(descriptor: descriptor, size: size)
+        else { return base }
+        return font
+    }
+}
+
+extension MarkdownText {
+    /// Case-insensitive, non-overlapping matches, used by find-in-chat to count
+    /// hits and to tint them inside rendered prose.
+    static func matchRanges(in source: String, query: String) -> [Range<String.Index>] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, !source.isEmpty else { return [] }
+        var ranges: [Range<String.Index>] = []
+        var searchStart = source.startIndex
+        while searchStart < source.endIndex,
+              let found = source.range(
+                  of: needle,
+                  options: [.caseInsensitive, .diacriticInsensitive],
+                  range: searchStart..<source.endIndex
+              )
+        {
+            ranges.append(found)
+            searchStart = found.upperBound
+        }
+        return ranges
+    }
+
+    static func matchCount(in source: String, query: String) -> Int {
+        matchRanges(in: source, query: query).count
     }
 }

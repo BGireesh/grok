@@ -28,6 +28,21 @@ final class AppModel: ObservableObject {
     @Published var persistenceError: String?
     @Published var showingMarketplace = false
 
+    // MARK: Keyboard-first UI state
+
+    /// Only one overlay is ever live, so ⎋ always has one unambiguous meaning.
+    @Published var overlay: OverlayKind?
+    @Published var focusRegion: FocusRegion = .composer
+    @Published var sidebarVisible = true
+    @Published var digests: [ConversationDigest] = []
+    @Published var toast: ToastMessage?
+    @Published var findActive = false
+    @Published var findQuery = ""
+
+    /// One-shot instructions to whichever view owns the relevant focus.
+    let signals = PassthroughSubject<UISignal, Never>()
+    var toastTask: Task<Void, Never>?
+
     var loopbackCodeTimeout: TimeInterval = 300
 
     private let oauth: OAuthClient
@@ -122,7 +137,10 @@ final class AppModel: ObservableObject {
             clock: clock,
             modelsValidator: { key in
                 try await validateAPIKey(key, http: http)
-            }
+            },
+            // Launch must not block on the Keychain: a prompt here would stall
+            // window creation. `AppModel.start()` reads it once a window exists.
+            restoresOnInit: false
         )
         let (container, persistenceError) = loadLiveContainer()
         let model = AppModel(
@@ -141,6 +159,14 @@ final class AppModel: ObservableObject {
         )
         model.persistenceError = persistenceError
         return model
+    }
+
+    /// Runs once after the first window appears.
+    func start() async {
+        await auth.restore()
+        guard auth.isAuthenticated else { return }
+        refreshCatalog()
+        await auth.refreshProfile()
     }
 
     func createChat() {

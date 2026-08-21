@@ -73,6 +73,15 @@ final class ConversationStore {
         return try context.fetch(descriptor)
     }
 
+    func conversation(id: UUID) throws -> Conversation? {
+        let target = id
+        var descriptor = FetchDescriptor<Conversation>(
+            predicate: #Predicate { $0.id == target }
+        )
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
     func rename(_ conversation: Conversation, title: String) throws {
         conversation.title = title
         conversation.updatedAt = Date()

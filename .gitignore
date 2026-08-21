@@ -8,3 +8,6 @@ build/
 .build/
 xcuserdata/
 *.xcuserstate
+
+# Local signing identity (see Local.xcconfig.example)
+Local.xcconfig

@@ -99,3 +99,30 @@ private func hasFont(in attributed: AttributedString, matching predicate: (NSFon
     }
     return found
 }
+
+struct MarkdownMatchTests {
+    @Test func findsEveryOccurrence() {
+        let ranges = MarkdownText.matchRanges(in: "one two one", query: "one")
+        #expect(ranges.count == 2)
+    }
+
+    @Test func matchingIsCaseInsensitive() {
+        #expect(MarkdownText.matchCount(in: "Grok and grok", query: "GROK") == 2)
+    }
+
+    @Test func matchesDoNotOverlap() {
+        #expect(MarkdownText.matchCount(in: "aaaa", query: "aa") == 2)
+    }
+
+    @Test func blankQueryMatchesNothing() {
+        #expect(MarkdownText.matchCount(in: "text", query: "   ") == 0)
+    }
+
+    @Test func emptySourceMatchesNothing() {
+        #expect(MarkdownText.matchCount(in: "", query: "a") == 0)
+    }
+
+    @Test func missingNeedleMatchesNothing() {
+        #expect(MarkdownText.matchCount(in: "hello", query: "zz") == 0)
+    }
+}

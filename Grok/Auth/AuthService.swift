@@ -7,6 +7,9 @@ final class AuthService: ObservableObject {
     @Published private(set) var activeKind: AuthKind?
     @Published private(set) var userEmail: String?
     @Published private(set) var userName: String?
+    /// True until persisted credentials have been read. The live app starts here
+    /// so a Keychain authorization prompt cannot stall window creation.
+    @Published private(set) var isRestoring: Bool
 
     private let store: any SecretStore
     private var oauth: OAuthClient
@@ -20,11 +23,15 @@ final class AuthService: ObservableObject {
         static let userInfo = "oauth.userinfo"
     }
 
+    /// - Parameter restoresOnInit: read persisted credentials immediately.
+    ///   The live app passes `false` and awaits `restore()` after the window
+    ///   exists, because a Keychain read can block on a user prompt.
     init(
         store: any SecretStore,
         oauth: OAuthClient,
         clock: any Clock,
-        modelsValidator: @escaping (String) async throws -> Void
+        modelsValidator: @escaping (String) async throws -> Void,
+        restoresOnInit: Bool = true
     ) {
         self.store = store
         self.oauth = oauth
@@ -32,31 +39,12 @@ final class AuthService: ObservableObject {
         self.modelsValidator = modelsValidator
         self.userEmail = nil
         self.userName = nil
+        self.activeKind = nil
+        self.isAuthenticated = false
+        self.isRestoring = !restoresOnInit
 
-        switch Self.readKind(from: store) {
-        case .apiKey:
-            if let data = try? store.get(Keys.apiKey), !data.isEmpty {
-                activeKind = .apiKey
-                isAuthenticated = true
-            } else {
-                activeKind = nil
-                isAuthenticated = false
-            }
-        case .oauth:
-            if Self.readTokens(from: store) != nil {
-                activeKind = .oauth
-                isAuthenticated = true
-                if let info = Self.readUserInfo(from: store) {
-                    userEmail = info.email
-                    userName = info.name
-                }
-            } else {
-                activeKind = nil
-                isAuthenticated = false
-            }
-        case nil:
-            activeKind = nil
-            isAuthenticated = false
+        if restoresOnInit {
+            apply(Self.readCredentials(from: store))
         }
     }
 
@@ -185,19 +173,60 @@ final class AuthService: ObservableObject {
         }
     }
 
-    private static func readKind(from store: any SecretStore) -> AuthKind? {
+    /// Reads persisted credentials off the main actor, then applies them.
+    /// Only the first call does work, so callers need not coordinate.
+    func restore() async {
+        guard isRestoring else { return }
+        let store = self.store
+        let restored = await Task.detached { Self.readCredentials(from: store) }.value
+        apply(restored)
+        isRestoring = false
+    }
+
+    private func apply(_ restored: RestoredCredentials) {
+        activeKind = restored.kind
+        isAuthenticated = restored.kind != nil
+        userEmail = restored.email
+        userName = restored.name
+    }
+
+    /// What the persisted secrets say. Computed away from the main actor, so it
+    /// carries only `Sendable` values.
+    struct RestoredCredentials: Sendable {
+        var kind: AuthKind?
+        var email: String?
+        var name: String?
+    }
+
+    nonisolated static func readCredentials(from store: any SecretStore) -> RestoredCredentials {
+        switch readKind(from: store) {
+        case .apiKey:
+            guard let data = try? store.get(Keys.apiKey), !data.isEmpty else {
+                return RestoredCredentials()
+            }
+            return RestoredCredentials(kind: .apiKey)
+        case .oauth:
+            guard readTokens(from: store) != nil else { return RestoredCredentials() }
+            let info = readUserInfo(from: store)
+            return RestoredCredentials(kind: .oauth, email: info?.email, name: info?.name)
+        case nil:
+            return RestoredCredentials()
+        }
+    }
+
+    nonisolated private static func readKind(from store: any SecretStore) -> AuthKind? {
         guard let data = try? store.get(Keys.activeKind),
               let raw = String(data: data, encoding: .utf8)
         else { return nil }
         return AuthKind(rawValue: raw)
     }
 
-    private static func readTokens(from store: any SecretStore) -> TokenSet? {
+    nonisolated private static func readTokens(from store: any SecretStore) -> TokenSet? {
         guard let data = try? store.get(Keys.oauthTokens) else { return nil }
         return try? JSONDecoder().decode(TokenSet.self, from: data)
     }
 
-    private static func readUserInfo(from store: any SecretStore) -> UserInfo? {
+    nonisolated private static func readUserInfo(from store: any SecretStore) -> UserInfo? {
         guard let data = try? store.get(Keys.userInfo) else { return nil }
         return try? JSONDecoder().decode(UserInfo.self, from: data)
     }

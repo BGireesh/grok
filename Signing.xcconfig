@@ -1,0 +1,13 @@
+// Committed default: ad-hoc signing, so anyone can clone and build.
+//
+// Ad-hoc signatures have a cdhash-based designated requirement, which changes on
+// every build. That makes macOS re-ask for Keychain access each time, because
+// "Always Allow" is stored against the requirement of one specific binary.
+//
+// To sign with a stable identity on your own machine, create Local.xcconfig
+// (git-ignored) from Local.xcconfig.example. Included last so it wins.
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

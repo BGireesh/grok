@@ -1,0 +1,17 @@
+// Copy to Local.xcconfig (git-ignored) to sign with a stable identity.
+//
+// Why bother: ad-hoc signing produces a cdhash-based designated requirement that
+// changes on every build, so macOS re-asks for Keychain access every time —
+// "Always Allow" is stored against one specific binary. A real identity gives a
+// requirement based on the bundle id and certificate, which survives rebuilds.
+//
+// Find your identity and its SHA-1 with:
+//   security find-identity -v -p codesigning
+//
+// Use the SHA-1 rather than a name: the generic name "Apple Development" is
+// remapped to "Mac Development" for macOS targets and will not resolve.
+//
+// Manual style on purpose — local development needs no provisioning profile.
+CODE_SIGN_IDENTITY = REPLACE_WITH_YOUR_SHA1
+CODE_SIGN_STYLE = Manual
+PROVISIONING_PROFILE_SPECIFIER =
